@@ -1,0 +1,327 @@
+'use client'
+
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  LayoutGrid,
+  List,
+} from 'lucide-react'
+import type { PaginatedPropertiesResponse, PropertySearchParams } from '@/lib/types'
+import { Footer } from './Footer'
+import { Navbar } from './Navbar'
+import { PropertyCard } from './PropertyCard'
+import {
+  EMPTY_FILTER_VALUES,
+  SearchFilterBar,
+  type FilterValues,
+} from './SearchFilterBar'
+
+function readFiltersFromSearchParams(
+  sp: URLSearchParams,
+): FilterValues {
+  return {
+    q: sp.get('q') || '',
+    type: sp.get('type') || '',
+    regionId: sp.get('regionId') || '',
+    provinceId: sp.get('provinceId') || '',
+    city: sp.get('city') || '',
+    neighborhood: sp.get('neighborhood') || '',
+    transaction: sp.get('transaction') || '',
+    minPrice: sp.get('minPrice') || '',
+    maxPrice: sp.get('maxPrice') || '',
+    minArea: sp.get('minArea') || '',
+    bedrooms: sp.get('bedrooms') || '',
+    bathrooms: sp.get('bathrooms') || '',
+  }
+}
+
+export function PropertiesCatalogClient({
+  initialData,
+}: {
+  initialData: PaginatedPropertiesResponse
+}) {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const searchParamsKey = searchParams.toString()
+  const lastAppliedQueryRef = useRef<string>(searchParamsKey)
+
+  const [filters, setFilters] = useState<FilterValues>(() =>
+    readFiltersFromSearchParams(searchParams),
+  )
+  const [sort, setSort] = useState<NonNullable<PropertySearchParams['sort']>>(
+    () => {
+      const s = searchParams.get('sort')
+      return s === 'price_asc' || s === 'price_desc' || s === 'area_desc'
+        ? s
+        : 'newest'
+    },
+  )
+  const [page, setPage] = useState<number>(
+    () => Number(searchParams.get('page')) || 1,
+  )
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
+  const [data, setData] = useState<PaginatedPropertiesResponse>(initialData)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const fetchProperties = useCallback(
+    async (
+      nextFilters: FilterValues,
+      nextSort: NonNullable<PropertySearchParams['sort']>,
+      nextPage: number,
+      syncUrl = true,
+    ) => {
+      setLoading(true)
+      setError(null)
+      const params = new URLSearchParams()
+      Object.entries(nextFilters).forEach(([k, v]) => {
+        if (typeof v === 'string' && v.trim()) {
+          params.set(k, v.trim())
+        }
+      })
+      if (nextSort !== 'newest') params.set('sort', nextSort)
+      if (nextPage > 1) params.set('page', String(nextPage))
+      params.set('limit', '9')
+
+      const urlQuery = new URLSearchParams(params)
+      urlQuery.delete('limit')
+      const qsUrl = urlQuery.toString()
+      lastAppliedQueryRef.current = qsUrl
+      if (syncUrl) {
+        router.replace(qsUrl ? `/properties?${qsUrl}` : '/properties', {
+          scroll: false,
+        })
+      }
+
+      try {
+        const res = await fetch(`/api/properties?${params.toString()}`)
+        const payload = (await res.json()) as PaginatedPropertiesResponse & {
+          error?: string
+        }
+        if (!res.ok) {
+          throw new Error(payload.error || 'تعذر تحميل العقارات')
+        }
+        setData(payload)
+      } catch (err: unknown) {
+        setError(
+          err instanceof Error ? err.message : 'حدث خطأ أثناء تحميل النتائج.',
+        )
+      } finally {
+        setLoading(false)
+      }
+    },
+    [router],
+  )
+
+  useEffect(() => {
+    if (searchParamsKey === lastAppliedQueryRef.current) return
+    lastAppliedQueryRef.current = searchParamsKey
+    const nextParams = new URLSearchParams(searchParamsKey)
+    const synced = readFiltersFromSearchParams(nextParams)
+    const s = nextParams.get('sort')
+    const syncedSort: NonNullable<PropertySearchParams['sort']> =
+      s === 'price_asc' || s === 'price_desc' || s === 'area_desc'
+        ? s
+        : 'newest'
+    const syncedPage = Number(nextParams.get('page')) || 1
+    setFilters(synced)
+    setSort(syncedSort)
+    setPage(syncedPage)
+    void fetchProperties(synced, syncedSort, syncedPage, false)
+  }, [searchParamsKey, fetchProperties])
+
+  function handleSearch(next: FilterValues) {
+    setPage(1)
+    void fetchProperties(next, sort, 1)
+  }
+
+  function handleReset() {
+    setFilters(EMPTY_FILTER_VALUES)
+    setSort('newest')
+    setPage(1)
+    void fetchProperties(EMPTY_FILTER_VALUES, 'newest', 1)
+  }
+
+  function handleSortChange(nextSort: NonNullable<PropertySearchParams['sort']>) {
+    setSort(nextSort)
+    setPage(1)
+    void fetchProperties(filters, nextSort, 1)
+  }
+
+  function handlePageChange(nextPage: number) {
+    setPage(nextPage)
+    void fetchProperties(filters, sort, nextPage)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F7F5EF] text-[#202923]">
+      <Navbar />
+
+      <main className="flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-10 py-10 space-y-8">
+        <section className="space-y-2">
+          <p className="text-xs font-bold text-[#9B7732]">كتالوج العقارات</p>
+          <h1 className="text-3xl sm:text-4xl font-bold text-[#123D32]">
+            تصفح العقارات المتاحة في المغرب
+          </h1>
+          <p className="text-sm text-[#58655E]">
+            استخدم الفلاتر لتحديد المدينة، الحي، نوع المعاملة، والميزانية المناسبة لك.
+          </p>
+        </section>
+
+        <SearchFilterBar
+          values={filters}
+          onChange={setFilters}
+          onSubmit={handleSearch}
+          onReset={handleReset}
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2DDD0] pb-4">
+          <p className="text-sm text-[#58655E]">
+            النتائج المعروضة:{' '}
+            <span className="font-bold tabular-nums text-[#123D32]">
+              {data.total}
+            </span>{' '}
+            عقار
+          </p>
+
+          <div className="flex items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-xs text-[#58655E]">
+              <span>الترتيب:</span>
+              <select
+                value={sort}
+                onChange={(e) =>
+                  handleSortChange(
+                    e.target.value as NonNullable<PropertySearchParams['sort']>,
+                  )
+                }
+                className="rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs font-medium text-[#202923] outline-none focus:border-[#123D32]"
+              >
+                <option value="newest">الأحدث والأبرز</option>
+                <option value="price_asc">السعر: من الأقل إلى الأعلى</option>
+                <option value="price_desc">السعر: من الأعلى إلى الأقل</option>
+                <option value="area_desc">المساحة: الأكبر أولاً</option>
+              </select>
+            </label>
+
+            <div className="flex items-center rounded-lg border border-[#E2DDD0] bg-white p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                aria-label="عرض شبكي"
+                className={`rounded-md p-1.5 transition-colors ${
+                  viewMode === 'grid'
+                    ? 'bg-[#123D32] text-white'
+                    : 'text-[#58655E] hover:text-[#202923]'
+                }`}
+              >
+                <LayoutGrid className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                aria-label="عرض قائمة"
+                className={`rounded-md p-1.5 transition-colors ${
+                  viewMode === 'list'
+                    ? 'bg-[#123D32] text-white'
+                    : 'text-[#58655E] hover:text-[#202923]'
+                }`}
+              >
+                <List className="size-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3 animate-pulse">
+            {[0, 1, 2, 3, 4, 5].map((idx) => (
+              <div
+                key={idx}
+                className="h-96 rounded-2xl bg-white border border-[#E2DDD0]"
+              />
+            ))}
+          </div>
+        ) : error ? (
+          <div className="rounded-2xl bg-white border border-red-200 p-8 text-center space-y-3">
+            <p className="text-sm font-medium text-red-700">{error}</p>
+            <button
+              type="button"
+              onClick={() => void fetchProperties(filters, sort, page)}
+              className="rounded-lg bg-[#123D32] px-5 py-2.5 text-xs font-bold text-white"
+            >
+              إعادة المحاولة
+            </button>
+          </div>
+        ) : data.items.length === 0 ? (
+          <div className="rounded-2xl bg-white border border-[#E2DDD0] p-12 text-center space-y-4">
+            <h2 className="text-lg font-bold text-[#123D32]">
+              لا توجد عقارات مطابقة لمعايير البحث الحالية
+            </h2>
+            <p className="text-sm text-[#58655E]">
+              جرّب توسيع نطاق السعر أو إزالة بعض الفلاتر لعرض جميع العقارات المتوفرة.
+            </p>
+            <button
+              type="button"
+              onClick={handleReset}
+              className="rounded-lg bg-[#123D32] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#0C2D26]"
+            >
+              مسح الفلاتر
+            </button>
+          </div>
+        ) : (
+          <div
+            className={
+              viewMode === 'grid'
+                ? 'grid gap-6 md:grid-cols-2 lg:grid-cols-3'
+                : 'space-y-5'
+            }
+          >
+            {data.items.map((property) => (
+              <PropertyCard
+                key={property.id}
+                property={property}
+                layout={viewMode}
+              />
+            ))}
+          </div>
+        )}
+
+        {data.totalPages > 1 && (
+          <nav
+            aria-label="تنقل الصفحات"
+            className="flex items-center justify-center gap-2 pt-4"
+          >
+            <button
+              type="button"
+              disabled={data.page <= 1}
+              onClick={() => handlePageChange(data.page - 1)}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs font-medium text-[#202923] disabled:opacity-40 hover:bg-[#ECE8DD]"
+            >
+              <ChevronRight className="size-4" />
+              <span>السابق</span>
+            </button>
+
+            <span className="px-3 text-xs font-medium tabular-nums text-[#58655E]">
+              صفحة {data.page} من {data.totalPages}
+            </span>
+
+            <button
+              type="button"
+              disabled={data.page >= data.totalPages}
+              onClick={() => handlePageChange(data.page + 1)}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs font-medium text-[#202923] disabled:opacity-40 hover:bg-[#ECE8DD]"
+            >
+              <span>التالي</span>
+              <ChevronLeft className="size-4" />
+            </button>
+          </nav>
+        )}
+      </main>
+
+      <Footer />
+    </div>
+  )
+}

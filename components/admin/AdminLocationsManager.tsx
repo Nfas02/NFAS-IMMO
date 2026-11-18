@@ -1,0 +1,878 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import {
+  Archive,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  MapPin,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react'
+import type { LocationNode, LocationType } from '@/lib/types'
+
+const LEVEL_LABELS: Record<LocationType, string> = {
+  region: 'جهة',
+  province_prefecture: 'إقليم / عمالة',
+  city_commune: 'مدينة / جماعة',
+  neighborhood: 'حي / منطقة',
+}
+
+interface LocationFormState {
+  id?: string
+  location_type: LocationType
+  parent_id: string
+  name_ar: string
+  name_fr: string
+  slug: string
+  code: string
+  sort_order: string
+  latitude: string
+  longitude: string
+  is_active: boolean
+  is_archived: boolean
+}
+
+const EMPTY_LOCATION_FORM: LocationFormState = {
+  location_type: 'city_commune',
+  parent_id: '',
+  name_ar: '',
+  name_fr: '',
+  slug: '',
+  code: '',
+  sort_order: '100',
+  latitude: '',
+  longitude: '',
+  is_active: true,
+  is_archived: false,
+}
+
+export function AdminLocationsManager({
+  onCatalogMutated,
+}: {
+  onCatalogMutated: () => Promise<void> | void
+}) {
+  const [locations, setLocations] = useState<LocationNode[]>([])
+  const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [levelFilter, setLevelFilter] = useState<'all' | LocationType>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'archived'>('all')
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error'
+    text: string
+  } | null>(null)
+
+  const [formOpen, setFormOpen] = useState(false)
+  const [form, setForm] = useState<LocationFormState>(EMPTY_LOCATION_FORM)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [deleteCandidate, setDeleteCandidate] = useState<LocationNode | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
+  const loadLocations = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await fetch('/api/admin/locations', { cache: 'no-store' })
+      const data = (await res.json()) as {
+        locations?: LocationNode[]
+        error?: string
+      }
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: data.error || 'تعذر تحميل قائمة المواقع الجغرافية.',
+        })
+        return
+      }
+      setLocations(Array.isArray(data.locations) ? data.locations : [])
+    } catch {
+      setFeedback({
+        type: 'error',
+        text: 'تعذر الاتصال بالخادم لتحميل المواقع الجغرافية.',
+      })
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/admin/locations', { cache: 'no-store' })
+      .then(async (res) => {
+        const data = (await res.json()) as {
+          locations?: LocationNode[]
+          error?: string
+        }
+        if (cancelled) return
+        if (!res.ok) {
+          setFeedback({
+            type: 'error',
+            text: data.error || 'تعذر تحميل قائمة المواقع الجغرافية.',
+          })
+          return
+        }
+        setLocations(Array.isArray(data.locations) ? data.locations : [])
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFeedback({
+            type: 'error',
+            text: 'تعذر الاتصال بالخادم لتحميل المواقع الجغرافية.',
+          })
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const byId = useMemo(
+    () => new Map(locations.map((loc) => [loc.id, loc])),
+    [locations],
+  )
+
+  const countsByLevel = useMemo(() => {
+    const counts: Record<LocationType, number> = {
+      region: 0,
+      province_prefecture: 0,
+      city_commune: 0,
+      neighborhood: 0,
+    }
+    for (const loc of locations) {
+      if (!loc.is_archived) {
+        counts[loc.location_type] += 1
+      }
+    }
+    return counts
+  }, [locations])
+
+  const parentOptions = useMemo(() => {
+    if (form.location_type === 'region') return []
+    if (form.location_type === 'province_prefecture') {
+      return locations.filter(
+        (l) => l.location_type === 'region' && l.id !== form.id,
+      )
+    }
+    if (form.location_type === 'city_commune') {
+      return locations.filter(
+        (l) =>
+          (l.location_type === 'province_prefecture' ||
+            l.location_type === 'region') &&
+          l.id !== form.id,
+      )
+    }
+    return locations.filter(
+      (l) => l.location_type === 'city_commune' && l.id !== form.id,
+    )
+  }, [locations, form.location_type, form.id])
+
+  const filteredLocations = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return locations
+      .filter((loc) => {
+        if (levelFilter !== 'all' && loc.location_type !== levelFilter) {
+          return false
+        }
+        if (statusFilter === 'active' && (!loc.is_active || loc.is_archived)) {
+          return false
+        }
+        if (statusFilter === 'archived' && !loc.is_archived) {
+          return false
+        }
+        if (q) {
+          const parentName = loc.parent_id ? byId.get(loc.parent_id)?.name_ar || '' : ''
+          const hay =
+            `${loc.name_ar} ${loc.name_fr} ${loc.slug} ${loc.code} ${parentName}`.toLowerCase()
+          if (!hay.includes(q)) return false
+        }
+        return true
+      })
+      .sort(
+        (a, b) =>
+          a.sort_order - b.sort_order ||
+          a.name_ar.localeCompare(b.name_ar, 'ar'),
+      )
+  }, [locations, levelFilter, statusFilter, search, byId])
+
+  function getParentChain(loc: LocationNode): string {
+    const names: string[] = []
+    let cursorId = loc.parent_id
+    const seen = new Set<string>()
+    while (cursorId && !seen.has(cursorId)) {
+      seen.add(cursorId)
+      const parent = byId.get(cursorId)
+      if (!parent) break
+      names.push(parent.name_ar)
+      cursorId = parent.parent_id
+    }
+    return names.length > 0 ? names.join(' ← ') : '—'
+  }
+
+  function openCreateModal(defaultType: LocationType = 'city_commune') {
+    setFormError(null)
+    setForm({
+      ...EMPTY_LOCATION_FORM,
+      location_type: defaultType,
+      parent_id: '',
+    })
+    setFormOpen(true)
+  }
+
+  function openEditModal(loc: LocationNode) {
+    setFormError(null)
+    setForm({
+      id: loc.id,
+      location_type: loc.location_type,
+      parent_id: loc.parent_id || '',
+      name_ar: loc.name_ar,
+      name_fr: loc.name_fr,
+      slug: loc.slug,
+      code: loc.code,
+      sort_order: String(loc.sort_order),
+      latitude: loc.latitude !== null ? String(loc.latitude) : '',
+      longitude: loc.longitude !== null ? String(loc.longitude) : '',
+      is_active: loc.is_active,
+      is_archived: loc.is_archived,
+    })
+    setFormOpen(true)
+  }
+
+  async function handleSave(e: FormEvent) {
+    e.preventDefault()
+    setFormError(null)
+    setFeedback(null)
+    setSaving(true)
+
+    const payload = {
+      ...(form.id ? { id: form.id } : {}),
+      location_type: form.location_type,
+      parent_id: form.location_type === 'region' ? null : form.parent_id || null,
+      name_ar: form.name_ar.trim(),
+      name_fr: form.name_fr.trim(),
+      slug: form.slug.trim(),
+      code: form.code.trim(),
+      sort_order: Number(form.sort_order || 100),
+      latitude: form.latitude.trim() ? Number(form.latitude.trim()) : null,
+      longitude: form.longitude.trim() ? Number(form.longitude.trim()) : null,
+      is_active: form.is_active,
+      is_archived: form.is_archived,
+    }
+
+    try {
+      const res = await fetch('/api/admin/locations', {
+        method: form.id ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = (await res.json()) as { error?: string; message?: string }
+      if (!res.ok) {
+        setFormError(data.error || 'تعذر حفظ الموقع الجغرافي.')
+        return
+      }
+      setFormOpen(false)
+      setFeedback({
+        type: 'success',
+        text: data.message || 'تم حفظ الموقع الجغرافي بنجاح.',
+      })
+      await loadLocations()
+      await onCatalogMutated()
+    } catch {
+      setFormError('تعذر الاتصال بالخادم.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleQuickPatch(
+    loc: LocationNode,
+    patch: Partial<Pick<LocationNode, 'is_active' | 'is_archived'>>,
+  ) {
+    setFeedback(null)
+    try {
+      const res = await fetch('/api/admin/locations', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: loc.id, ...patch }),
+      })
+      const data = (await res.json()) as { error?: string; message?: string }
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: data.error || 'تعذر تحديث حالة الموقع.',
+        })
+        return
+      }
+      setFeedback({
+        type: 'success',
+        text: data.message || 'تم تحديث حالة الموقع بنجاح.',
+      })
+      await loadLocations()
+      await onCatalogMutated()
+    } catch {
+      setFeedback({ type: 'error', text: 'تعذر الاتصال بالخادم.' })
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteCandidate) return
+    setDeleting(true)
+    setFeedback(null)
+    try {
+      const res = await fetch(
+        `/api/admin/locations?id=${encodeURIComponent(deleteCandidate.id)}`,
+        { method: 'DELETE' },
+      )
+      const data = (await res.json()) as { error?: string; message?: string }
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: data.error || 'تعذر حذف الموقع الجغرافي.',
+        })
+        setDeleteCandidate(null)
+        return
+      }
+      setDeleteCandidate(null)
+      setFeedback({
+        type: 'success',
+        text: data.message || 'تم حذف الموقع الجغرافي بنجاح.',
+      })
+      await loadLocations()
+      await onCatalogMutated()
+    } catch {
+      setFeedback({ type: 'error', text: 'تعذر الاتصال بالخادم.' })
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  return (
+    <section className="space-y-5" aria-label="إدارة المواقع الجغرافية للمغرب">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl bg-white border border-[#E2DDD0] p-5">
+        <div className="space-y-1">
+          <h2 className="text-lg font-bold text-[#123D32]">
+            إدارة المواقع الجغرافية للمغرب
+          </h2>
+          <p className="text-xs text-[#58655E]">
+            أضف وعدّل الجهات، الأقاليم والعمالات، المدن والجماعات، والأحياء ديناميكياً دون تعديل الكود. تنعكس التغييرات فوراً في البحث والخريطة ونماذج الإضافة.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => openCreateModal('city_commune')}
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#C6A052] px-5 py-2.5 text-xs font-bold text-[#0C2D26] hover:bg-[#d4b064] shrink-0"
+        >
+          <Plus className="size-4" />
+          <span>إضافة موقع جديد</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {(
+          ['region', 'province_prefecture', 'city_commune', 'neighborhood'] as const
+        ).map((lvl) => (
+          <button
+            key={lvl}
+            type="button"
+            onClick={() =>
+              setLevelFilter((prev) => (prev === lvl ? 'all' : lvl))
+            }
+            className={`rounded-xl border p-4 text-right transition-colors ${
+              levelFilter === lvl
+                ? 'border-[#123D32] bg-[#123D32] text-white'
+                : 'border-[#E2DDD0] bg-white text-[#202923] hover:border-[#C6A052]'
+            }`}
+          >
+            <p
+              className={`text-xs ${
+                levelFilter === lvl ? 'text-white/80' : 'text-[#58655E]'
+              }`}
+            >
+              {LEVEL_LABELS[lvl]}
+            </p>
+            <p
+              className={`mt-1 text-2xl font-bold tabular-nums ${
+                levelFilter === lvl ? 'text-[#C6A052]' : 'text-[#123D32]'
+              }`}
+            >
+              {countsByLevel[lvl]}
+            </p>
+          </button>
+        ))}
+      </div>
+
+      {feedback && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-medium ${
+            feedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="size-4 shrink-0" />
+            <span>{feedback.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label="إغلاق التنبيه"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white border border-[#E2DDD0] p-4">
+        <div className="relative w-full sm:w-72">
+          <Search className="size-3.5 text-[#58655E] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ابحث بالاسم العربي، الفرنسي، أو الرمز..."
+            aria-label="بحث في المواقع الجغرافية"
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] pr-9 pl-3 py-2 text-xs text-[#202923] outline-none focus:border-[#123D32]"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {(['all', 'region', 'province_prefecture', 'city_commune', 'neighborhood'] as const).map(
+            (lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => setLevelFilter(lvl)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                  levelFilter === lvl
+                    ? 'bg-[#123D32] text-white'
+                    : 'bg-[#F7F5EF] text-[#58655E] hover:text-[#202923]'
+                }`}
+              >
+                {lvl === 'all' ? 'كل المستويات' : LEVEL_LABELS[lvl]}
+              </button>
+            ),
+          )}
+
+          <select
+            aria-label="تصفية حسب الحالة"
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(e.target.value as 'all' | 'active' | 'archived')
+            }
+            className="rounded-lg border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-1.5 text-xs font-medium text-[#202923]"
+          >
+            <option value="all">كل الحالات</option>
+            <option value="active">النشطة فقط</option>
+            <option value="archived">المؤرشفة</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="rounded-2xl bg-white border border-[#E2DDD0] overflow-hidden">
+        {loading ? (
+          <div className="p-10 flex items-center justify-center gap-2 text-xs text-[#58655E]">
+            <Loader2 className="size-4 animate-spin text-[#C6A052]" />
+            <span>جاري تحميل المواقع الجغرافية...</span>
+          </div>
+        ) : filteredLocations.length === 0 ? (
+          <div className="p-10 text-center space-y-2 text-xs text-[#58655E]">
+            <MapPin className="size-6 mx-auto text-[#C6A052]" />
+            <p>لا توجد مواقع مطابقة لعوامل التصفية الحالية.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-[#E2DDD0] bg-[#F7F5EF] text-xs text-[#58655E]">
+                  <th className="py-3 px-4">الاسم</th>
+                  <th className="py-3 px-4">المستوى</th>
+                  <th className="py-3 px-4">التبعية الهرمية</th>
+                  <th className="py-3 px-3">الترتيب</th>
+                  <th className="py-3 px-4">الحالة</th>
+                  <th className="py-3 px-4 text-left">إجراءات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#ECE8DD]">
+                {filteredLocations.map((loc) => (
+                  <tr key={loc.id} className="hover:bg-[#F7F5EF]/60">
+                    <td className="py-3 px-4">
+                      <p className="font-bold text-[#123D32]">{loc.name_ar}</p>
+                      <p className="text-[11px] text-[#58655E]" dir="ltr">
+                        {loc.name_fr || loc.slug}
+                        {loc.code ? ` · ${loc.code}` : ''}
+                      </p>
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <span className="rounded-md bg-[#F7F5EF] border border-[#E2DDD0] px-2.5 py-1 text-[11px] font-semibold text-[#123D32]">
+                        {LEVEL_LABELS[loc.location_type]}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-[#58655E]">
+                      {getParentChain(loc)}
+                    </td>
+                    <td className="py-3 px-3 tabular-nums text-xs text-[#58655E]">
+                      {loc.sort_order}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      {loc.is_archived ? (
+                        <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
+                          مؤرشف
+                        </span>
+                      ) : loc.is_active ? (
+                        <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          نشط
+                        </span>
+                      ) : (
+                        <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          مخفي
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(loc)}
+                          title="تعديل"
+                          aria-label={`تعديل ${loc.name_ar}`}
+                          className="rounded-lg border border-[#E2DDD0] p-1.5 text-[#123D32] hover:bg-[#F7F5EF]"
+                        >
+                          <Pencil className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleQuickPatch(loc, {
+                              is_active: !loc.is_active,
+                            })
+                          }
+                          title={loc.is_active ? 'إخفاء مؤقت' : 'تفعيل'}
+                          aria-label={
+                            loc.is_active
+                              ? `إخفاء ${loc.name_ar}`
+                              : `تفعيل ${loc.name_ar}`
+                          }
+                          className="rounded-lg border border-[#E2DDD0] p-1.5 text-[#123D32] hover:bg-[#F7F5EF]"
+                        >
+                          {loc.is_active ? (
+                            <Eye className="size-3.5" />
+                          ) : (
+                            <EyeOff className="size-3.5 text-[#58655E]" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleQuickPatch(loc, {
+                              is_archived: !loc.is_archived,
+                              is_active: loc.is_archived ? true : false,
+                            })
+                          }
+                          title={loc.is_archived ? 'استعادة' : 'أرشفة'}
+                          aria-label={
+                            loc.is_archived
+                              ? `استعادة ${loc.name_ar}`
+                              : `أرشفة ${loc.name_ar}`
+                          }
+                          className="rounded-lg border border-[#E2DDD0] p-1.5 text-[#58655E] hover:bg-[#F7F5EF]"
+                        >
+                          {loc.is_archived ? (
+                            <RotateCcw className="size-3.5 text-emerald-700" />
+                          ) : (
+                            <Archive className="size-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteCandidate(loc)}
+                          title="حذف"
+                          aria-label={`حذف ${loc.name_ar}`}
+                          className="rounded-lg border border-[#E2DDD0] p-1.5 text-red-700 hover:bg-red-50"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {formOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="location-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0C2D26]/60 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-[#E2DDD0] p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-[#ECE8DD] pb-3">
+              <h3
+                id="location-modal-title"
+                className="text-lg font-bold text-[#123D32]"
+              >
+                {form.id ? 'تعديل موقع جغرافي' : 'إضافة موقع جغرافي جديد'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                aria-label="إغلاق"
+                className="rounded-lg p-1.5 text-[#58655E] hover:text-[#202923]"
+              >
+                <X className="size-5" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>المستوى الجغرافي *</span>
+                  <select
+                    value={form.location_type}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        location_type: e.target.value as LocationType,
+                        parent_id: '',
+                      })
+                    }
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-2.5 text-sm text-[#202923]"
+                  >
+                    <option value="region">جهة</option>
+                    <option value="province_prefecture">إقليم / عمالة</option>
+                    <option value="city_commune">مدينة / جماعة</option>
+                    <option value="neighborhood">حي / منطقة</option>
+                  </select>
+                </label>
+
+                {form.location_type !== 'region' && (
+                  <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                    <span>يتبع لـ (الموقع الأب) *</span>
+                    <select
+                      required
+                      value={form.parent_id}
+                      onChange={(e) =>
+                        setForm({ ...form, parent_id: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-2.5 text-sm text-[#202923]"
+                    >
+                      <option value="">اختر الموقع الأب...</option>
+                      {parentOptions.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name_ar} ({LEVEL_LABELS[p.location_type]})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>الاسم بالعربية *</span>
+                  <input
+                    type="text"
+                    required
+                    value={form.name_ar}
+                    onChange={(e) =>
+                      setForm({ ...form, name_ar: e.target.value })
+                    }
+                    placeholder="مثال: مراكش"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-[#202923]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>الاسم بالفرنسية (اختياري)</span>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={form.name_fr}
+                    onChange={(e) =>
+                      setForm({ ...form, name_fr: e.target.value })
+                    }
+                    placeholder="Marrakech"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>المعرّف النصي Slug (يولّد تلقائياً عند تركه فارغاً)</span>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={form.slug}
+                    onChange={(e) => setForm({ ...form, slug: e.target.value })}
+                    placeholder="marrakech"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>الرمز (Code - اختياري)</span>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={form.code}
+                    onChange={(e) => setForm({ ...form, code: e.target.value })}
+                    placeholder="CITY-MARRAKECH"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>خط العرض (Latitude - اختياري)</span>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={form.latitude}
+                    onChange={(e) =>
+                      setForm({ ...form, latitude: e.target.value })
+                    }
+                    placeholder="31.6295"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>خط الطول (Longitude - اختياري)</span>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={form.longitude}
+                    onChange={(e) =>
+                      setForm({ ...form, longitude: e.target.value })
+                    }
+                    placeholder="-7.9811"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>ترتيب العرض</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={9999}
+                    value={form.sort_order}
+                    onChange={(e) =>
+                      setForm({ ...form, sort_order: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm tabular-nums text-[#202923]"
+                  />
+                </label>
+
+                <div className="flex items-center gap-5 pt-5 text-xs font-medium text-[#202923]">
+                  <label className="inline-flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={form.is_active}
+                      onChange={(e) =>
+                        setForm({ ...form, is_active: e.target.checked })
+                      }
+                    />
+                    <span>نشط في الواجهة</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={form.is_archived}
+                      onChange={(e) =>
+                        setForm({ ...form, is_archived: e.target.checked })
+                      }
+                    />
+                    <span>مؤرشف</span>
+                  </label>
+                </div>
+              </div>
+
+              {formError && (
+                <p
+                  role="alert"
+                  className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs font-medium text-red-700"
+                >
+                  {formError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#ECE8DD]">
+                <button
+                  type="button"
+                  onClick={() => setFormOpen(false)}
+                  className="rounded-xl border border-[#E2DDD0] px-4 py-2 text-xs font-medium text-[#58655E]"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-xl bg-[#123D32] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60"
+                >
+                  {saving ? 'جاري الحفظ...' : 'حفظ الموقع'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deleteCandidate && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-location-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0C2D26]/60 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white border border-[#E2DDD0] p-6 space-y-4">
+            <h3
+              id="delete-location-title"
+              className="text-base font-bold text-[#123D32]"
+            >
+              تأكيد حذف الموقع الجغرافي
+            </h3>
+            <p className="text-xs leading-6 text-[#58655E]">
+              هل أنت متأكد من حذف{' '}
+              <strong className="text-[#202923]">
+                {deleteCandidate.name_ar}
+              </strong>
+              ؟ إذا كان الموقع مرتبطاً بعقارات أو مواقع فرعية، سيُمنع الحذف حفاظاً على سلامة البيانات ويمكنك أرشفته بدلاً من ذلك.
+            </p>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteCandidate(null)}
+                className="rounded-xl border border-[#E2DDD0] px-4 py-2 text-xs font-medium text-[#58655E]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="rounded-xl bg-red-700 px-5 py-2 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
+              >
+                {deleting ? 'جاري الحذف...' : 'حذف نهائياً'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}

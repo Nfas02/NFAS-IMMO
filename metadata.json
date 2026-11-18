@@ -1,0 +1,6 @@
+{
+  "name": "NFAS IMMO",
+  "description": "منصة NFAS IMMO العقارية في المغرب: فلل، شقق، وأراضٍ للبيع والكراء في بنسليمان والمنصورية وبوزنيقة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,622 @@
+'use client'
+
+import Image from 'next/image'
+import Link from 'next/link'
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
+import {
+  CheckCircle2,
+  Info,
+  LogIn,
+  MessageCircle,
+  Send,
+  Trash2,
+  Upload,
+} from 'lucide-react'
+import {
+  getFilteredNeighborhoods,
+  getLocationsByType,
+} from '@/lib/catalog-defaults'
+import { buildWhatsappUrl } from '@/lib/morocco'
+import type { InquiryType } from '@/lib/types'
+import { usePlatform } from './PlatformProvider'
+
+interface InquiryFormProps {
+  defaultType?: InquiryType
+  propertyId?: string
+  propertyTitle?: string
+  heading?: string
+  subtitle?: string
+  showTypeSelector?: boolean
+}
+
+const INQUIRY_OPTIONS: Array<{ value: InquiryType; label: string }> = [
+  { value: 'general', label: 'استفسار عام' },
+  { value: 'buy', label: 'شراء عقار' },
+  { value: 'rent', label: 'كراء عقار' },
+  { value: 'sell', label: 'بيع عقار أملكه' },
+  { value: 'lease_out', label: 'عرض عقار للكراء' },
+]
+
+const MAX_OWNER_FILE_BYTES = 4 * 1024 * 1024
+const ALLOWED_OWNER_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp'])
+
+const NO_ROOMS_PROPERTY_TYPES = new Set([
+  'أراضٍ',
+  'فلاحي',
+  'أرض صالحة للبناء',
+  'أرض فلاحية',
+  'ضيعة فلاحية',
+  'مرآب (كراج)',
+  'موقف سيارات',
+  'buildable_land',
+  'agricultural_land',
+  'farm',
+  'garage',
+  'parking',
+])
+
+export function InquiryForm({
+  defaultType = 'general',
+  propertyId,
+  propertyTitle,
+  heading,
+  subtitle,
+  showTypeSelector = true,
+}: InquiryFormProps) {
+  const { catalog, currentUser, settings } = usePlatform()
+
+  const dynamicCities = useMemo(
+    () => getLocationsByType(catalog.locations, 'city_commune'),
+    [catalog.locations],
+  )
+  const defaultPropertyTypeLabel =
+    catalog.propertyTypes[0]?.name_ar || 'فيلا'
+  const defaultCityLabel = dynamicCities[0]?.name_ar || 'بنسليمان'
+
+  const [customerName, setCustomerName] = useState('')
+  const [phone, setPhone] = useState('')
+  const [email, setEmail] = useState('')
+  const [inquiryType, setInquiryType] = useState<InquiryType>(defaultType)
+  const [ownerTitle, setOwnerTitle] = useState('')
+  const [propertyType, setPropertyType] = useState<string>(
+    defaultPropertyTypeLabel,
+  )
+  const [city, setCity] = useState<string>(defaultCityLabel)
+  const [neighborhood, setNeighborhood] = useState('')
+  const [surfaceArea, setSurfaceArea] = useState('')
+  const [askingPrice, setAskingPrice] = useState('')
+  const [bedrooms, setBedrooms] = useState('')
+  const [bathrooms, setBathrooms] = useState('')
+  const [ownerImages, setOwnerImages] = useState<string[]>([])
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const [uploadProgressText, setUploadProgressText] = useState('')
+  const [message, setMessage] = useState(
+    propertyTitle
+      ? `أرغب في الحصول على تفاصيل إضافية ومعاينة العقار: ${propertyTitle}`
+      : '',
+  )
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [success, setSuccess] = useState<string | null>(null)
+
+  const canUploadOwnerPhotos = Boolean(
+    currentUser &&
+      currentUser.accountStatus === 'active' &&
+      (currentUser.role === 'owner' ||
+        currentUser.role === 'agent' ||
+        currentUser.role === 'admin' ||
+        currentUser.role === 'super_admin'),
+  )
+
+  const isOwnerSubmission =
+    inquiryType === 'sell' || inquiryType === 'lease_out'
+  const showRoomsInputs =
+    isOwnerSubmission && !NO_ROOMS_PROPERTY_TYPES.has(propertyType)
+
+  const cityNeighborhoods = useMemo(
+    () =>
+      getFilteredNeighborhoods(catalog.locations, {
+        cityNameAr: city || null,
+      }),
+    [catalog.locations, city],
+  )
+
+  const whatsappPhotoUrl = buildWhatsappUrl(
+    settings.whatsapp || settings.phone,
+    `مرحباً فريق NFAS IMMO، أرغب في إرسال صور عقار معروض ${
+      inquiryType === 'lease_out' ? 'للكراء' : 'للبيع'
+    }${city ? ` بمدينة ${city}` : ''}.`,
+  )
+
+  async function handleOwnerPhotoUpload(e: ChangeEvent<HTMLInputElement>) {
+    const input = e.currentTarget
+    const files = input.files
+    if (!files || files.length === 0) return
+
+    if (!canUploadOwnerPhotos) {
+      setError(
+        'يتطلب رفع الصور مباشرة تسجيل الدخول بحساب مالك أو وكيل عقاري نشط.',
+      )
+      input.value = ''
+      return
+    }
+
+    const remainingSlots = Math.max(0, 5 - ownerImages.length)
+    if (remainingSlots === 0) {
+      setError('يمكنك إرفاق 5 صور كحد أقصى لكل عقار.')
+      input.value = ''
+      return
+    }
+
+    const selected = Array.from(files).slice(0, remainingSlots)
+    for (const file of selected) {
+      if (!ALLOWED_OWNER_MIMES.has(file.type)) {
+        setError('يُسمح فقط برفع صور بصيغة JPG أو PNG أو WEBP.')
+        input.value = ''
+        return
+      }
+      if (file.size > MAX_OWNER_FILE_BYTES) {
+        setError(`حجم الصورة "${file.name}" يتجاوز 4 ميغابايت.`)
+        input.value = ''
+        return
+      }
+    }
+
+    setUploadingPhoto(true)
+    setUploadProgressText(`جاري رفع 1 من ${selected.length}...`)
+    setError(null)
+    try {
+      const uploaded: string[] = []
+      for (let i = 0; i < selected.length; i++) {
+        setUploadProgressText(`جاري رفع ${i + 1} من ${selected.length}...`)
+        const fd = new FormData()
+        fd.append('file', selected[i])
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          body: fd,
+        })
+        const data = (await res.json()) as { url?: string; error?: string }
+        if (!res.ok || !data.url) {
+          throw new Error(data.error || 'تعذر رفع الصورة.')
+        }
+        uploaded.push(data.url)
+      }
+      setOwnerImages((prev) => [...prev, ...uploaded])
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'تعذر رفع الصورة.')
+    } finally {
+      setUploadingPhoto(false)
+      setUploadProgressText('')
+      input.value = ''
+    }
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    setError(null)
+    setSuccess(null)
+    setSubmitting(true)
+
+    const roomNotes: string[] = []
+    if (showRoomsInputs && bedrooms.trim()) {
+      roomNotes.push(`الغرف: ${bedrooms.trim()}`)
+    }
+    if (showRoomsInputs && bathrooms.trim()) {
+      roomNotes.push(`الحمامات: ${bathrooms.trim()}`)
+    }
+    const composedMessage =
+      isOwnerSubmission && roomNotes.length > 0
+        ? `${roomNotes.join(' | ')}\n${message.trim()}`
+        : message
+
+    try {
+      const res = await fetch('/api/inquiries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer_name: customerName,
+          phone,
+          email,
+          inquiry_type: inquiryType,
+          property_id: propertyId ?? null,
+          property_title: isOwnerSubmission
+            ? ownerTitle.trim()
+            : propertyTitle ?? '',
+          message: composedMessage,
+          ...(isOwnerSubmission
+            ? {
+                property_type: propertyType,
+                city,
+                neighborhood,
+                surface_area: surfaceArea ? Number(surfaceArea) : null,
+                asking_price: askingPrice ? Number(askingPrice) : null,
+                images: ownerImages,
+              }
+            : {}),
+        }),
+      })
+      const data = (await res.json()) as { error?: string; message?: string }
+      if (!res.ok) {
+        setError(data.error || 'تعذر إرسال الطلب. يرجى التحقق من البيانات.')
+      } else {
+        setSuccess(data.message || 'تم استلام طلبك بنجاح.')
+        setCustomerName('')
+        setPhone('')
+        setEmail('')
+        setOwnerTitle('')
+        setNeighborhood('')
+        setSurfaceArea('')
+        setAskingPrice('')
+        setBedrooms('')
+        setBathrooms('')
+        setOwnerImages([])
+        if (!propertyTitle) setMessage('')
+      }
+    } catch {
+      setError('حدث خطأ في الاتصال بالخادم. يرجى المحاولة لاحقاً.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => void handleSubmit(e)}
+      className="rounded-2xl bg-white border border-[#E2DDD0] p-6 sm:p-8 space-y-5"
+    >
+      {(heading || subtitle) && (
+        <div className="space-y-1.5">
+          {heading && (
+            <h3 className="text-xl font-bold text-[#123D32]">{heading}</h3>
+          )}
+          {subtitle && <p className="text-sm text-[#58655E]">{subtitle}</p>}
+        </div>
+      )}
+
+      {showTypeSelector && (
+        <div className="space-y-2">
+          <span className="block text-xs font-semibold text-[#58655E]">
+            نوع الطلب
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {INQUIRY_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setInquiryType(opt.value)}
+                className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                  inquiryType === opt.value
+                    ? 'bg-[#123D32] text-white'
+                    : 'bg-[#F7F5EF] text-[#202923] hover:bg-[#ECE8DD]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="space-y-1.5 text-xs font-medium text-[#58655E]">
+          <span>الاسم الكامل *</span>
+          <input
+            type="text"
+            required
+            value={customerName}
+            onChange={(e) => setCustomerName(e.target.value)}
+            placeholder="الاسم والنسب"
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-[#202923] outline-none focus:border-[#123D32]"
+          />
+        </label>
+
+        <label className="space-y-1.5 text-xs font-medium text-[#58655E]">
+          <span>رقم الهاتف / واتساب *</span>
+          <input
+            type="tel"
+            required
+            dir="ltr"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="+212 6 00 00 00 00"
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+          />
+        </label>
+      </div>
+
+      <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
+        <span>البريد الإلكتروني (اختياري)</span>
+        <input
+          type="email"
+          dir="ltr"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="name@example.com"
+          className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+        />
+      </label>
+
+      {isOwnerSubmission && (
+        <div className="rounded-xl bg-[#F7F5EF] border border-[#E2DDD0] p-4 space-y-4">
+          <div className="space-y-1.5">
+            <p className="text-xs font-bold text-[#123D32]">
+              مواصفات العقار المراد عرضه (
+              {inquiryType === 'sell' ? 'للبيع' : 'للكراء'})
+            </p>
+            <p className="flex items-start gap-1.5 text-[11px] leading-5 text-[#58655E]">
+              <Info className="size-3.5 text-[#C6A052] shrink-0 mt-0.5" />
+              <span>
+                ترسل بيانات العقار وصوره إلى فريق الإدارة للمراجعة والتواصل معك لتحديد الموقع ونشره في الكتالوج العام.
+              </span>
+            </p>
+          </div>
+
+          <label className="block space-y-1 text-xs font-medium text-[#58655E]">
+            <span>عنوان مختصر مقترح للعقار (اختياري)</span>
+            <input
+              type="text"
+              value={ownerTitle}
+              onChange={(e) => setOwnerTitle(e.target.value)}
+              placeholder={
+                inquiryType === 'lease_out'
+                  ? 'مثال: شقة مفروشة للكراء قرب الشاطئ'
+                  : 'مثال: فيلا حديثة بحديقة في بنسليمان'
+              }
+              className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32]"
+            />
+          </label>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-xs font-medium text-[#58655E]">
+              <span>نوع العقار *</span>
+              <select
+                value={propertyType}
+                onChange={(e) => setPropertyType(e.target.value)}
+                className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32]"
+              >
+                {catalog.propertyTypes.map((pt) => (
+                  <option key={pt.id} value={pt.name_ar}>
+                    {pt.name_ar}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1 text-xs font-medium text-[#58655E]">
+              <span>المدينة *</span>
+              <select
+                value={city}
+                onChange={(e) => {
+                  setCity(e.target.value)
+                  setNeighborhood('')
+                }}
+                className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32]"
+              >
+                {dynamicCities.map((c) => (
+                  <option key={c.id} value={c.name_ar}>
+                    {c.name_ar}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1 text-xs font-medium text-[#58655E]">
+              <span>الحي أو المنطقة</span>
+              <input
+                type="text"
+                list="owner-neighborhoods"
+                value={neighborhood}
+                onChange={(e) => setNeighborhood(e.target.value)}
+                placeholder="مثال: طريق الغابة"
+                className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32]"
+              />
+              <datalist id="owner-neighborhoods">
+                {cityNeighborhoods.map((n) => (
+                  <option key={n.id} value={n.name_ar} />
+                ))}
+              </datalist>
+            </label>
+
+            <label className="space-y-1 text-xs font-medium text-[#58655E]">
+              <span>المساحة التقريبية (م²)</span>
+              <input
+                type="number"
+                min={0}
+                value={surfaceArea}
+                onChange={(e) => setSurfaceArea(e.target.value)}
+                placeholder="مثال: 220"
+                className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm tabular-nums text-[#202923] outline-none focus:border-[#123D32]"
+              />
+            </label>
+
+            {showRoomsInputs && (
+              <>
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>عدد الغرف (اختياري)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={bedrooms}
+                    onChange={(e) => setBedrooms(e.target.value)}
+                    placeholder="مثال: 3"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm tabular-nums text-[#202923] outline-none focus:border-[#123D32]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>عدد الحمامات (اختياري)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={bathrooms}
+                    onChange={(e) => setBathrooms(e.target.value)}
+                    placeholder="مثال: 2"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm tabular-nums text-[#202923] outline-none focus:border-[#123D32]"
+                  />
+                </label>
+              </>
+            )}
+
+            <label className="sm:col-span-2 space-y-1 text-xs font-medium text-[#58655E]">
+              <span>
+                {inquiryType === 'lease_out'
+                  ? 'الإيجار الشهري المقترح (د.م. / شهر)'
+                  : 'السعر المقترح للبيع (د.م.)'}
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={askingPrice}
+                onChange={(e) => setAskingPrice(e.target.value)}
+                placeholder={
+                  inquiryType === 'lease_out' ? 'مثال: 6500' : 'مثال: 1450000'
+                }
+                className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm tabular-nums text-[#202923] outline-none focus:border-[#123D32]"
+              />
+            </label>
+          </div>
+
+          <div className="space-y-2.5">
+            {canUploadOwnerPhotos ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#58655E]">
+                    صور العقار الأولية (اختياري، حتى 5 صور)
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 rounded-lg bg-[#123D32] px-3 py-2 text-xs font-bold text-white cursor-pointer hover:bg-[#0C2D26]">
+                    <Upload className="size-3.5" />
+                    <span>
+                      {uploadingPhoto
+                        ? uploadProgressText || 'جاري الرفع...'
+                        : 'إرفاق صور'}
+                    </span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={uploadingPhoto || ownerImages.length >= 5}
+                      onChange={(e) => void handleOwnerPhotoUpload(e)}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                {ownerImages.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {ownerImages.map((url, idx) => (
+                      <div
+                        key={`${url}-${idx}`}
+                        className="relative size-16 rounded-lg overflow-hidden border border-[#E2DDD0] bg-white"
+                      >
+                        <Image
+                          src={url}
+                          alt={`صورة العقار ${idx + 1}`}
+                          fill
+                          sizes="64px"
+                          referrerPolicy="no-referrer"
+                          className="object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOwnerImages((prev) =>
+                              prev.filter((_, i) => i !== idx),
+                            )
+                          }
+                          aria-label="حذف الصورة"
+                          className="absolute top-0.5 left-0.5 rounded bg-black/70 p-0.5 text-white hover:bg-red-700"
+                        >
+                          <Trash2 className="size-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="rounded-xl border border-[#E2DDD0] bg-white px-3.5 py-3 space-y-2">
+                <p className="text-xs font-semibold text-[#123D32]">
+                  إرفاق صور العقار محمي للمعلنين المسجلين
+                </p>
+                <p className="text-[11px] leading-5 text-[#58655E]">
+                  يمكنك إرسال تفاصيل عقارك الآن، وسيتواصل معك فريق NFAS IMMO لاستلام الصور عبر واتساب، أو يمكنك تسجيل الدخول بحساب مالك/وكيل لرفع الصور مباشرة.
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <Link
+                    href="/auth/login?next=%2F%23contact"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#123D32] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0C2D26] transition-colors"
+                  >
+                    <LogIn className="size-3.5" />
+                    <span>تسجيل الدخول لرفع الصور</span>
+                  </Link>
+                  <a
+                    href={whatsappPhotoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-1.5 text-[11px] font-semibold text-[#123D32] hover:border-[#123D32] transition-colors"
+                  >
+                    <MessageCircle className="size-3.5 text-[#123D32]" />
+                    <span>إرسال الصور عبر واتساب</span>
+                  </a>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
+        <span>تفاصيل الطلب أو العقار *</span>
+        <textarea
+          required
+          rows={4}
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          placeholder={
+            isOwnerSubmission
+              ? 'اذكر حالة العقار، الطابق أو الواجهة، الوضعية القانونية (محفظ/غير محفظ)، وأي تفاصيل إضافية...'
+              : 'اكتب استفسارك أو الموعد المناسب للمعاينة...'
+          }
+          className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-[#202923] outline-none focus:border-[#123D32]"
+        />
+      </label>
+
+      {error && (
+        <p
+          role="alert"
+          className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-700"
+        >
+          {error}
+        </p>
+      )}
+
+      {success && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-medium text-emerald-800"
+        >
+          <CheckCircle2 className="size-4 shrink-0" />
+          <span>{success}</span>
+        </div>
+      )}
+
+      <button
+        type="submit"
+        disabled={submitting || uploadingPhoto}
+        className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#123D32] px-6 py-3.5 text-sm font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60 transition-colors"
+      >
+        <Send className="size-4" />
+        <span>
+          {submitting
+            ? 'جاري الإرسال...'
+            : isOwnerSubmission
+              ? 'إرسال عرض العقار للمراجعة'
+              : 'إرسال الطلب الآن'}
+        </span>
+      </button>
+    </form>
+  )
+}
+

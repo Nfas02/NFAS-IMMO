@@ -1,0 +1,203 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+@import 'leaflet/dist/leaflet.css';
+@import 'leaflet.markercluster/dist/MarkerCluster.css';
+@import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--font-tajawal), 'Tajawal', system-ui, sans-serif;
+  --font-display: var(--font-cairo), 'Cairo', var(--font-tajawal), system-ui, sans-serif;
+  --color-nfas-green: #123D32;
+  --color-nfas-dark: #0C2D26;
+  --color-nfas-gold: #C6A052;
+  --color-nfas-ivory: #F7F5EF;
+  --color-nfas-charcoal: #202923;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+:root {
+  color-scheme: light;
+  --radius: 0.75rem;
+  --background: #F7F5EF;
+  --foreground: #202923;
+  --card: #FFFFFF;
+  --card-foreground: #202923;
+  --primary: #123D32;
+  --primary-foreground: #FFFFFF;
+  --secondary: #ECE8DD;
+  --secondary-foreground: #123D32;
+  --muted: #ECE8DD;
+  --muted-foreground: #58655E;
+  --accent: #C6A052;
+  --accent-foreground: #0C2D26;
+  --destructive: #B91C1C;
+  --border: #E2DDD0;
+  --input: #E2DDD0;
+  --ring: #C6A052;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #F7F5EF;
+    color: #202923;
+  }
+
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    font-family: var(--font-tajawal), 'Tajawal', system-ui, sans-serif;
+    background-color: #F7F5EF;
+    color: #202923;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-cairo), 'Cairo', var(--font-tajawal), system-ui, sans-serif;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Interactive Leaflet Property Map (NFAS IMMO RTL Theme) */
+.nfas-leaflet-map,
+.nfas-leaflet-map.leaflet-container {
+  font-family: var(--font-tajawal), 'Tajawal', system-ui, sans-serif;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  background-color: #ece8dd;
+  z-index: 1;
+}
+
+.nfas-leaflet-map .leaflet-pane,
+.nfas-leaflet-map .leaflet-top,
+.nfas-leaflet-map .leaflet-bottom {
+  z-index: 10;
+}
+
+.nfas-leaflet-map .leaflet-popup-pane {
+  z-index: 20;
+}
+
+.nfas-leaflet-map .leaflet-control-zoom a {
+  color: #123D32;
+  border-color: #E2DDD0;
+  font-weight: 700;
+}
+
+.nfas-leaflet-map .leaflet-control-zoom a:hover {
+  background-color: #F7F5EF;
+  color: #0C2D26;
+}
+
+.nfas-leaflet-popup .leaflet-popup-content-wrapper {
+  border-radius: 14px;
+  border: 1px solid #E2DDD0;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: 0 14px 30px -10px rgba(12, 45, 38, 0.25);
+}
+
+.nfas-leaflet-popup .leaflet-popup-content {
+  margin: 0;
+  width: 268px !important;
+  direction: rtl;
+  text-align: right;
+  font-family: var(--font-tajawal), 'Tajawal', system-ui, sans-serif;
+}
+
+.nfas-leaflet-popup a.leaflet-popup-close-button {
+  top: 8px;
+  left: 8px;
+  right: auto;
+  width: 26px;
+  height: 26px;
+  line-height: 24px;
+  border-radius: 9999px;
+  background: rgba(12, 45, 38, 0.85);
+  color: #FFFFFF;
+  font-size: 16px;
+  text-align: center;
+}
+
+.nfas-leaflet-popup a.leaflet-popup-close-button:hover {
+  background: #0C2D26;
+  color: #C6A052;
+}
+
+.nfas-cluster-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 9999px;
+  background: #123D32;
+  color: #FFFFFF;
+  border: 3px solid #C6A052;
+  font-weight: 800;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 6px 16px rgba(12, 45, 38, 0.35);
+}
+
+.nfas-marker-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  background: #123D32;
+  color: #FFFFFF;
+  border: 2px solid #FFFFFF;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 6px 14px rgba(12, 45, 38, 0.32);
+  transform: translate(-50%, -50%);
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.nfas-marker-pin:hover,
+.nfas-marker-pin.is-selected {
+  background: #C6A052;
+  color: #0C2D26;
+  border-color: #0C2D26;
+  transform: translate(-50%, -50%) scale(1.12);
+}
+
