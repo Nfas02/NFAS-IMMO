@@ -16,7 +16,7 @@ import {
   getFilteredNeighborhoods,
   getLocationsByType,
 } from '@/lib/catalog-defaults'
-import { localizePath } from '@/lib/i18n'
+import { LOCALE_HEADER_NAME, localizePath } from '@/lib/i18n'
 import {
   getLocalizedLocationName,
   getLocalizedTaxonomyName,
@@ -220,6 +220,7 @@ export function InquiryForm({
         fd.append('file', selected[i])
         const res = await fetch('/api/upload', {
           method: 'POST',
+          headers: { [LOCALE_HEADER_NAME]: locale },
           body: fd,
         })
         const data = (await res.json()) as { url?: string; error?: string }
@@ -259,7 +260,10 @@ export function InquiryForm({
     try {
       const res = await fetch('/api/inquiries', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [LOCALE_HEADER_NAME]: locale,
+        },
         body: JSON.stringify({
           locale,
           customer_name: customerName,

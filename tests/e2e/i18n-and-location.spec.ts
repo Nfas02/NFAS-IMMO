@@ -24,9 +24,11 @@ function attachMonitors(page: Page) {
 async function assertZeroUnexpectedArabicOutsideSwitcher(page: Page) {
   const unexpectedArabic = await page.evaluate(() => {
     const clone = document.body.cloneNode(true) as HTMLElement
-    // Exclude the language switcher widget where "العربية" button label intentionally appears
+    // Exclude non-rendered tags (Next.js RSC flight scripts) and language switcher buttons
     clone
-      .querySelectorAll('[data-testid="language-switcher"], [data-testid="language-switcher-mobile"]')
+      .querySelectorAll(
+        'script, style, noscript, template, [data-testid="language-switcher"], [data-testid="language-switcher-mobile"]',
+      )
       .forEach((el) => el.remove())
     const text = clone.innerText || ''
     const lines = text
@@ -167,4 +169,132 @@ test.describe('NFAS IMMO — Multilingual (AR / FR / EN) & Layout Verification',
     expect(monitors.hydrationErrors).toEqual([])
     expect(monitors.pageErrors).toEqual([])
   })
+
+  test('4. Language switching round-trips EN -> AR and /ar/... rewrites work cleanly across pages', async ({
+    page,
+  }) => {
+    const monitors = attachMonitors(page)
+
+    // Direct /ar/properties rewrite preserves Arabic RTL
+    const arRes = await page.goto('/ar/properties', { waitUntil: 'domcontentloaded' })
+    expect(arRes?.status()).toBe(200)
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ar')
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
+
+    // Start in English on property details, navigate to /en/properties, then switch back to AR
+    await page.goto('/en/properties/demo-villa-benslimane', {
+      waitUntil: 'domcontentloaded',
+    })
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+    await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')
+
+    const desktopAr = page.getByTestId('lang-btn-ar')
+    if (await desktopAr.isVisible()) {
+      await desktopAr.click()
+    } else {
+      await page.getByRole('button', { name: 'Open menu' }).click()
+      await page.getByTestId('mobile-lang-btn-ar').click()
+    }
+
+    await expect(page).toHaveURL(/\/properties\/demo-villa-benslimane$/)
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ar')
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
+
+    expect(monitors.hydrationErrors).toEqual([])
+    expect(monitors.pageErrors).toEqual([])
+  })
+
+  test('5. 4-level cascading location filter clears stale children and filters localized catalog', async ({
+    page,
+  }) => {
+    const monitors = attachMonitors(page)
+
+    await page.goto('/fr/properties', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('html')).toHaveAttribute('lang', 'fr')
+
+    const regionSelect = page.getByLabel(/^Région/)
+    const provinceSelect = page.getByLabel(/^Province \/ Préfecture/)
+    const citySelect = page.getByLabel(/^Ville/)
+    const neighborhoodSelect = page.getByLabel(/^Quartier/)
+
+    // Select Casablanca-Settat -> Province of Benslimane -> Bouznika -> Bouznika Bay
+    await regionSelect.selectOption('loc-reg-06')
+    await provinceSelect.selectOption('loc-prov-benslimane')
+    await expect(citySelect.locator('option[value="بوزنيقة"]')).toHaveCount(1)
+    await expect(citySelect.locator('option[value="الرباط"]')).toHaveCount(0)
+
+    await citySelect.selectOption('بوزنيقة')
+    await expect(neighborhoodSelect.locator('option[value="بوزنيقة باي"]')).toHaveCount(1)
+    await neighborhoodSelect.selectOption('بوزنيقة باي')
+    expect(await neighborhoodSelect.inputValue()).toBe('بوزنيقة باي')
+
+    // Changing region to Rabat-Sale-Kenitra must clear province, city, and neighborhood
+    await regionSelect.selectOption('loc-reg-04')
+    expect(await provinceSelect.inputValue()).toBe('')
+    expect(await citySelect.inputValue()).toBe('')
+    expect(await neighborhoodSelect.inputValue()).toBe('')
+    await expect(citySelect.locator('option[value="الرباط"]')).toHaveCount(1)
+    await expect(citySelect.locator('option[value="بنسليمان"]')).toHaveCount(0)
+
+    // Submit search in Rabat and verify localized empty/results or URL preserves regionId
+    await citySelect.selectOption('الرباط')
+    await page.getByRole('button', { name: 'Rechercher des biens immobiliers' }).click()
+    await expect(page).toHaveURL(/\/fr\/properties\?.*regionId=loc-reg-04/)
+
+    expect(monitors.hydrationErrors).toEqual([])
+    expect(monitors.pageErrors).toEqual([])
+  })
+
+  test('6. Admin dashboard switches AR/FR/EN cleanly and synchronizes 4-level location + Google Maps resolver', async ({
+    page,
+  }) => {
+    const monitors = attachMonitors(page)
+
+    await page.goto('/fr/admin', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('html')).toHaveAttribute('lang', 'fr')
+    await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')
+    await assertZeroUnexpectedArabicOutsideSwitcher(page)
+
+    // Only run dashboard form checks if dev-preview dashboard is active
+    const addBtn = page.getByRole('button', { name: 'Ajouter un nouveau bien' })
+    if ((await addBtn.count()) > 0) {
+      await addBtn.click()
+      const dialog = page.getByRole('dialog')
+      await expect(dialog).toBeVisible()
+
+      // Switch to Rabat region first, then resolve a Bouznika Google Maps link — stale Rabat region/province must be replaced
+      const regionSelect = dialog.getByLabel('Région')
+      await regionSelect.selectOption('loc-reg-04')
+      expect(await regionSelect.inputValue()).toBe('loc-reg-04')
+
+      const mapsInput = dialog.locator('input[placeholder*="maps.app.goo.gl"]')
+      await mapsInput.fill(
+        'https://www.google.com/maps/dir//33.7798961,-7.1591167/@33.77904,-7.1638159,17z',
+      )
+      await dialog.getByRole('button', { name: 'Extraire la position' }).click()
+
+      await expect(dialog.getByLabel('Région')).toHaveValue('loc-reg-06', {
+        timeout: 10_000,
+      })
+      await expect(dialog.getByLabel('Province / Préfecture')).toHaveValue(
+        'loc-prov-benslimane',
+      )
+      await expect(dialog.getByLabel('Ville / Commune *')).toHaveValue(
+        'loc-city-bouznika',
+      )
+
+      await dialog.getByRole('button', { name: 'Annuler' }).click()
+      await expect(dialog).toHaveCount(0)
+
+      // Switch admin to English and verify zero Arabic characters leak
+      await page.getByTestId('lang-btn-en').click()
+      await expect(page).toHaveURL(/\/en\/admin/)
+      await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+      await assertZeroUnexpectedArabicOutsideSwitcher(page)
+    }
+
+    expect(monitors.hydrationErrors).toEqual([])
+    expect(monitors.pageErrors).toEqual([])
+  })
 })
+

@@ -332,10 +332,17 @@ export function validateInquiryPayload(
     }
   }
 
+  const defaultFallbackTitle =
+    locale === 'fr'
+      ? `${property_type || 'Bien'} ${inquiry_type === 'lease_out' ? 'à louer' : 'à vendre'} à ${city}${neighborhood ? ` - ${neighborhood}` : ''}`
+      : locale === 'en'
+        ? `${property_type || 'Property'} ${inquiry_type === 'lease_out' ? 'for rent' : 'for sale'} in ${city}${neighborhood ? ` - ${neighborhood}` : ''}`
+        : `${property_type || 'عقار'} ${inquiry_type === 'lease_out' ? 'للكراء' : 'للبيع'} في ${city}${neighborhood ? ` - ${neighborhood}` : ''}`
+
   const effectiveTitle =
     property_title ||
     (inquiry_type === 'sell' || inquiry_type === 'lease_out'
-      ? `${property_type || 'عقار'} ${inquiry_type === 'lease_out' ? 'للكراء' : 'للبيع'} في ${city}${neighborhood ? ` - ${neighborhood}` : ''}`
+      ? defaultFallbackTitle
       : '')
 
   return {
@@ -845,10 +852,24 @@ export function validateLocationInput(
       const lat = Number(body.latitude)
       const lng = Number(body.longitude)
       if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
-        return { error: 'خط العرض غير صالح.' }
+        return {
+          error:
+            locale === 'fr'
+              ? 'Latitude invalide.'
+              : locale === 'en'
+                ? 'Invalid latitude.'
+                : 'خط العرض غير صالح.',
+        }
       }
       if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
-        return { error: 'خط الطول غير صالح.' }
+        return {
+          error:
+            locale === 'fr'
+              ? 'Longitude invalide.'
+              : locale === 'en'
+                ? 'Invalid longitude.'
+                : 'خط الطول غير صالح.',
+        }
       }
       data.latitude = Number(lat.toFixed(6))
       data.longitude = Number(lng.toFixed(6))

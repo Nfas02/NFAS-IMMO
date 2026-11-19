@@ -1,4 +1,3 @@
-import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
 import { Cairo, Tajawal } from 'next/font/google'
 import { PlatformOverlays } from '@/components/PlatformOverlays'
@@ -217,10 +216,6 @@ export default async function RootLayout({
           {children}
           <PlatformOverlays />
         </PlatformProvider>
-        {process.env.NODE_ENV === 'production' &&
-          Boolean(process.env.VERCEL || process.env.NEXT_PUBLIC_VERCEL_ENV) && (
-            <Analytics />
-          )}
       </body>
     </html>
   )

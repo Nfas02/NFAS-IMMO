@@ -24,6 +24,7 @@ const dynamicAllowedDevOrigins = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  output: 'standalone',
   allowedDevOrigins: Array.from(
     new Set([
       '**.run.app',

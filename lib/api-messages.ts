@@ -109,6 +109,7 @@ export const API_MESSAGES = {
     authSuspended: 'تم تعليق هذا الحساب مؤقتاً. يرجى التواصل مع إدارة NFAS IMMO.',
     authPending: 'حسابك قيد المراجعة ولم يتم تفعيله بعد.',
     authLoginSuccess: 'تم تسجيل الدخول بنجاح.',
+    authLogoutSuccess: 'تم تسجيل الخروج بنجاح.',
     authLoginError: 'تعذر إتمام تسجيل الدخول حالياً.',
     authRoleNotAllowed:
       'نوع الحساب المختار غير مسموح به عبر التسجيل العام. الأدوار المتاحة هي: عميل، مالك عقار، أو وكيل عقاري.',
@@ -244,6 +245,7 @@ export const API_MESSAGES = {
       'Ce compte est temporairement suspendu. Veuillez contacter NFAS IMMO.',
     authPending: 'Votre compte est en cours de vérification.',
     authLoginSuccess: 'Connexion réussie.',
+    authLogoutSuccess: 'Déconnexion réussie.',
     authLoginError: 'Impossible de vous connecter pour le moment.',
     authRoleNotAllowed:
       'Ce rôle n’est pas autorisé à l’inscription publique. Rôles autorisés : client, propriétaire ou agent.',
@@ -381,6 +383,7 @@ export const API_MESSAGES = {
       'This account is temporarily suspended. Please contact NFAS IMMO support.',
     authPending: 'Your account is awaiting review and is not active yet.',
     authLoginSuccess: 'Signed in successfully.',
+    authLogoutSuccess: 'Signed out successfully.',
     authLoginError: 'Unable to sign in right now.',
     authRoleNotAllowed:
       'Selected account type is not permitted for public registration. Available roles: client, owner, or agent.',

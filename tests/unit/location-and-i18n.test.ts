@@ -24,8 +24,10 @@ import {
   getLocalizedSiteSettings,
   getLocalizedTestimonial,
 } from '@/lib/i18n-content'
+import { API_MESSAGES } from '@/lib/api-messages'
 import { formatMadPrice, formatPropertyPrice } from '@/lib/morocco'
 import type { MapPropertyMarker, Property, SiteSettings, Testimonial } from '@/lib/types'
+import { validateInquiryPayload, validateLocationInput } from '@/lib/validation'
 
 function collectLeafKeys(obj: unknown, prefix = ''): string[] {
   if (typeof obj === 'string') return [prefix]
@@ -156,6 +158,13 @@ describe('Task 1 — Location Hierarchy & Canonicalization Audit', () => {
 
     const farAway = findNearestCatalogLocation(catalog.locations, 48.8566, 2.3522)
     expect(farAway).toBeNull()
+
+    const wrongRegionCity = canonicalizePropertyLocation(catalog.locations, {
+      region_id: 'loc-reg-06', // Casa-Settat
+      province_id: 'loc-prov-benslimane',
+      city_id: 'loc-city-rabat', // Rabat city
+    })
+    expect(wrongRegionCity.valid).toBe(false)
   })
 })
 
@@ -340,5 +349,100 @@ describe('Task 2 — Complete Multilingual I18N (ar | fr | en)', () => {
     expect(lower).toContain('add column if not exists translations jsonb')
     expect(lower).toContain('alter table public.site_settings')
     expect(lower).toContain('public.approve_property_revision')
+  })
+
+  it('maintains API_MESSAGES key parity across ar/fr/en and localizes validation messages and map markers', () => {
+    const arKeys = Object.keys(API_MESSAGES.ar).sort()
+    const frKeys = Object.keys(API_MESSAGES.fr).sort()
+    const enKeys = Object.keys(API_MESSAGES.en).sort()
+    expect(frKeys).toEqual(arKeys)
+    expect(enKeys).toEqual(arKeys)
+
+    for (const loc of ['fr', 'en'] as const) {
+      for (const val of Object.values(API_MESSAGES[loc])) {
+        const rendered = typeof val === 'function' ? val(10) : val
+        expect(containsArabicText(rendered)).toBe(false)
+      }
+    }
+
+    const frLatErr = validateLocationInput(
+      { location_type: 'city_commune', name_ar: 'تيست', latitude: 200, longitude: -7 },
+      false,
+      'fr',
+    )
+    expect(frLatErr.error).toBe('Latitude invalide.')
+
+    const enLngErr = validateLocationInput(
+      { location_type: 'city_commune', name_ar: 'تيست', latitude: 33.5, longitude: 400 },
+      false,
+      'en',
+    )
+    expect(enLngErr.error).toBe('Invalid longitude.')
+
+    const enInquiry = validateInquiryPayload(
+      {
+        customer_name: 'Karim',
+        phone: '+212600000000',
+        inquiry_type: 'sell',
+        property_type: 'Villa',
+        city: 'Benslimane',
+        message: 'Selling my villa with garden',
+      },
+      'en',
+    )
+    expect(enInquiry.data?.property_title).toBe('Villa for sale in Benslimane')
+
+    const frInquiry = validateInquiryPayload(
+      {
+        customer_name: 'Salma',
+        phone: '+212600000000',
+        inquiry_type: 'lease_out',
+        property_type: 'Appartement',
+        city: 'Bouznika',
+        message: 'Appartement à louer',
+      },
+      'fr',
+    )
+    expect(frInquiry.data?.property_title).toBe('Appartement à louer à Bouznika')
+
+    const catalog = buildDefaultCatalog('local-demo')
+    const customMarker: MapPropertyMarker = {
+      id: 'custom-1',
+      slug: 'custom-1',
+      title: 'فيلا حديثة',
+      property_type: 'فلل ومنازل',
+      property_type_code: 'villa',
+      transaction_type: 'sale',
+      transaction_type_code: 'sale',
+      price: 1900000,
+      currency: 'MAD',
+      city: 'بوزنيقة',
+      neighborhood: 'وسط المدينة',
+      city_id: 'loc-city-bouznika',
+      neighborhood_id: 'loc-nh-bz-3',
+      translations: {
+        fr: { title: 'Villa Moderne Bouznika' },
+        en: { title: 'Modern Villa Bouznika' },
+      },
+      surface_area: 300,
+      bedrooms: 3,
+      bathrooms: 2,
+      cover_image: '/images/villa-benslimane.jpg',
+      latitude: 33.7894,
+      longitude: -7.1597,
+      status: 'published',
+      is_demo: false,
+      featured: false,
+      verified: true,
+    }
+    const localizedFr = getLocalizedMapMarker(customMarker, 'fr', catalog)
+    expect(localizedFr.title).toBe('Villa Moderne Bouznika')
+    expect(localizedFr.city).toBe('Bouznika')
+    expect(localizedFr.neighborhood).toBe('Centre-ville')
+
+    const localizedEn = getLocalizedMapMarker(customMarker, 'en', catalog)
+    expect(localizedEn.title).toBe('Modern Villa Bouznika')
+    expect(localizedEn.city).toBe('Bouznika')
+    expect(localizedEn.neighborhood).toBe('City Center')
   })
 })

@@ -875,6 +875,8 @@ export async function listPublicPropertiesByIds(
 const PUBLIC_MAP_COLUMNS =
   'id, slug, title, property_type, property_type_code, transaction_type, transaction_type_code, price, currency, city, neighborhood, location_visibility, surface_area, bedrooms, bathrooms, images, latitude, longitude, status, is_demo, featured, verified, created_at'
 
+const PUBLIC_MAP_COLUMNS_EXTENDED = `${PUBLIC_MAP_COLUMNS}, city_id, neighborhood_id, translations`
+
 function toMapPropertyMarker(row: Record<string, unknown>): MapPropertyMarker | null {
   const visibility = (String(row.location_visibility || 'exact') as LocationVisibility)
   if (visibility === 'city_only') {
@@ -904,6 +906,10 @@ function toMapPropertyMarker(row: Record<string, unknown>): MapPropertyMarker | 
     rawImages.find((img) => img.trim().length > 0) ||
     '/images/villa-benslimane.jpg'
 
+  const parsedTranslations = row.translations
+    ? sanitizePropertyTranslations(row.translations)
+    : undefined
+
   return {
     id: String(row.id ?? ''),
     slug: String(row.slug ?? ''),
@@ -920,6 +926,12 @@ function toMapPropertyMarker(row: Record<string, unknown>): MapPropertyMarker | 
     currency: 'MAD',
     city: String(row.city ?? row.location ?? ''),
     neighborhood: String(row.neighborhood ?? ''),
+    city_id: row.city_id ? String(row.city_id) : null,
+    neighborhood_id: row.neighborhood_id ? String(row.neighborhood_id) : null,
+    translations:
+      parsedTranslations && Object.keys(parsedTranslations).length > 0
+        ? parsedTranslations
+        : undefined,
     location_visibility: visibility,
     surface_area: Number(row.surface_area ?? row.area ?? 0),
     bedrooms: Number(row.bedrooms ?? 0),
@@ -949,12 +961,10 @@ export async function listMapProperties(
       buildDefaultCatalog('supabase'),
     )
 
-    const batchSize = 1000
-    let from = 0
-    while (true) {
+    const runMapBatch = async (columns: string, from: number, batchSize: number) => {
       let query = supabase
         .from('properties')
-        .select(PUBLIC_MAP_COLUMNS)
+        .select(columns)
         .in('status', PUBLIC_PROPERTY_STATUSES)
         .order('featured', { ascending: false })
         .order('created_at', { ascending: false })
@@ -963,7 +973,13 @@ export async function listMapProperties(
       if (filters.regionId) query = query.eq('region_id', filters.regionId)
       if (filters.provinceId) query = query.eq('province_id', filters.provinceId)
       if (filters.cityId) query = query.eq('city_id', filters.cityId)
+      if (filters.neighborhoodId) {
+        query = query.eq('neighborhood_id', filters.neighborhoodId)
+      }
       if (filters.city) query = query.eq('city', filters.city)
+      if (filters.neighborhood) {
+        query = query.eq('neighborhood', filters.neighborhood)
+      }
 
       if (filters.type) {
         const cleanType = escapePostgrestFilter(filters.type)
@@ -1009,7 +1025,24 @@ export async function listMapProperties(
         query = query.lte('price', filters.maxPrice)
       }
 
-      const { data, error } = await query
+      return query
+    }
+
+    const batchSize = 1000
+    let from = 0
+    let useLegacyColumns = false
+    while (true) {
+      let { data, error } = await runMapBatch(
+        useLegacyColumns ? PUBLIC_MAP_COLUMNS : PUBLIC_MAP_COLUMNS_EXTENDED,
+        from,
+        batchSize,
+      )
+      if (error && !useLegacyColumns && isMissingTranslationsColumnError(error)) {
+        useLegacyColumns = true
+        const fallbackRes = await runMapBatch(PUBLIC_MAP_COLUMNS, from, batchSize)
+        data = fallbackRes.data
+        error = fallbackRes.error
+      }
       if (error) {
         throw new Error(error.message)
       }
@@ -1029,7 +1062,9 @@ export async function listMapProperties(
           regionId: filters.regionId,
           provinceId: filters.provinceId,
           cityId: filters.cityId,
+          neighborhoodId: filters.neighborhoodId,
           city: filters.city,
+          neighborhood: filters.neighborhood,
           type: filters.type,
           transaction: filters.transaction,
           minPrice: filters.minPrice,

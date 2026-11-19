@@ -15,6 +15,7 @@ import { buildDefaultCatalog, filterActiveCatalog } from '@/lib/catalog-defaults
 import {
   DEFAULT_LOCALE,
   LOCALE_COOKIE_NAME,
+  LOCALE_HEADER_NAME,
   getDictionary,
   getLocaleDirection,
   localizePath,
@@ -302,7 +303,10 @@ export function PlatformProvider({
 
   const logout = useCallback(async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' })
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { [LOCALE_HEADER_NAME]: locale },
+      })
     } catch {
       // ignore
     }
@@ -334,7 +338,10 @@ export function PlatformProvider({
       try {
         const res = await fetch(
           `/api/properties?ids=${encodeURIComponent(idsSnapshot.join(','))}`,
-          { cache: 'no-store' },
+          {
+            cache: 'no-store',
+            headers: { [LOCALE_HEADER_NAME]: locale },
+          },
         )
         if (reqId !== compareReqCounterRef.current) return
 
@@ -588,7 +595,10 @@ export function PlatformProvider({
       try {
         const res = await fetch('/api/favorites', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            [LOCALE_HEADER_NAME]: locale,
+          },
           cache: 'no-store',
           body: JSON.stringify({ propertyId: cleanId }),
         })
@@ -631,7 +641,7 @@ export function PlatformProvider({
         setPendingFavoriteIds(Array.from(inFlightFavsRef.current))
       }
     },
-    [applyFavoriteIds, showToast, t],
+    [applyFavoriteIds, locale, showToast, t],
   )
 
   const toggleCompare = useCallback(

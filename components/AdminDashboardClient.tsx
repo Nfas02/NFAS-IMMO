@@ -570,11 +570,14 @@ export function AdminDashboardClient({
       txType === 'rent' ? 'للكراء' : 'للبيع'
     } في ${hierarchy.cityNameAr}${inq.neighborhood ? ` - ${inq.neighborhood}` : ''}`
 
-    const roomsMatch = inq.message.match(/الغرف:\s*(\d+)/)
-    const bathsMatch = inq.message.match(/الحمامات:\s*(\d+)/)
+    const roomsMatch = inq.message.match(/(?:الغرف|Chambres|Bedrooms):\s*(\d+)/i)
+    const bathsMatch = inq.message.match(/(?:الحمامات|Salles de bain|Bathrooms):\s*(\d+)/i)
     const cleanDescription = inq.message
-      .replace(/^الغرف:\s*\d+(?:\s*\|\s*الحمامات:\s*\d+)?\s*\n?/m, '')
-      .replace(/^الحمامات:\s*\d+\s*\n?/m, '')
+      .replace(
+        /^(?:الغرف|Chambres|Bedrooms):\s*\d+(?:\s*\|\s*(?:الحمامات|Salles de bain|Bathrooms):\s*\d+)?\s*\n?/im,
+        '',
+      )
+      .replace(/^(?:الحمامات|Salles de bain|Bathrooms):\s*\d+\s*\n?/im, '')
       .trim()
 
     setForm({
@@ -617,7 +620,12 @@ export function AdminDashboardClient({
     const hierarchy = resolveCityHierarchy(p.city, p.city_id)
     const matchedNh =
       (p.neighborhood_id
-        ? catalog.locations.find((l) => l.id === p.neighborhood_id)
+        ? catalog.locations.find(
+            (l) =>
+              l.id === p.neighborhood_id &&
+              l.location_type === 'neighborhood' &&
+              (!hierarchy.city_id || l.parent_id === hierarchy.city_id),
+          )
         : null) ||
       (p.neighborhood
         ? getFilteredNeighborhoods(catalog.locations, {
@@ -633,6 +641,7 @@ export function AdminDashboardClient({
 
     const frTx = p.translations?.fr
     const enTx = p.translations?.en
+    const tagSeparator = locale === 'ar' ? '، ' : ', '
 
     setForm({
       id: p.id,
@@ -656,10 +665,10 @@ export function AdminDashboardClient({
         p.transaction_type_code ||
         (p.transaction_type === 'rent' ? 'long_term_rent' : 'sale'),
       price: String(p.price),
-      region_id: p.region_id || hierarchy.region_id,
-      province_id: p.province_id || hierarchy.province_id,
-      city_id: p.city_id || hierarchy.city_id,
-      neighborhood_id: p.neighborhood_id || matchedNh?.id || '',
+      region_id: hierarchy.region_id || p.region_id || '',
+      province_id: hierarchy.province_id || p.province_id || '',
+      city_id: hierarchy.city_id || p.city_id || '',
+      neighborhood_id: matchedNh?.id || '',
       city: hierarchy.cityNameAr || p.city,
       neighborhood: matchedNh?.name_ar || p.neighborhood,
       address: p.address,
@@ -667,8 +676,8 @@ export function AdminDashboardClient({
       surface_area: String(p.surface_area),
       bedrooms: String(p.bedrooms),
       bathrooms: String(p.bathrooms),
-      featuresText: p.features.join('، '),
-      amenitiesText: p.amenities.join('، '),
+      featuresText: p.features.join(tagSeparator),
+      amenitiesText: p.amenities.join(tagSeparator),
       images: p.images,
       latitude: p.latitude !== null ? String(p.latitude) : '',
       longitude: p.longitude !== null ? String(p.longitude) : '',
@@ -832,17 +841,29 @@ export function AdminDashboardClient({
       }
       const sl = data.suggestedLocation
       setForm((prev) => {
+        const slHierarchy = sl?.city_id
+          ? resolveCityHierarchy(sl.city || '', sl.city_id)
+          : null
         const nextCityId = sl?.city_id || prev.city_id
-        const cityChanged = Boolean(sl?.city_id && sl.city_id !== prev.city_id)
+        const cityChanged = Boolean(
+          (sl?.city_id && sl.city_id !== prev.city_id) ||
+            (sl?.city && !sl.city_id && sl.city !== prev.city),
+        )
         return {
           ...prev,
           latitude: String(data.latitude),
           longitude: String(data.longitude),
           ...(sl
             ? {
-                region_id: sl.region_id || prev.region_id,
-                province_id: sl.province_id || prev.province_id,
-                city_id: nextCityId,
+                region_id:
+                  sl.region_id ||
+                  slHierarchy?.region_id ||
+                  (cityChanged ? '' : prev.region_id),
+                province_id:
+                  sl.province_id ||
+                  slHierarchy?.province_id ||
+                  (cityChanged ? '' : prev.province_id),
+                city_id: sl.city_id ? nextCityId : cityChanged ? '' : prev.city_id,
                 city: sl.city || prev.city,
                 neighborhood_id: sl.neighborhood_id
                   ? sl.neighborhood_id
@@ -1359,7 +1380,14 @@ export function AdminDashboardClient({
                 {t.admin.headerBadge}
               </strong>
               <span className="text-[11px] text-white/70">
-                {adminEmail} ·{' '}
+                {authMode === 'dev-preview'
+                  ? locale === 'fr'
+                    ? 'Aperçu développement (DEV)'
+                    : locale === 'en'
+                      ? 'Dev Preview (DEV)'
+                      : 'معاينة تطويرية (DEV)'
+                  : adminEmail}{' '}
+                ·{' '}
                 {storageMode === 'supabase'
                   ? t.admin.modeSupabase
                   : t.admin.modeDemo}
@@ -1367,16 +1395,18 @@ export function AdminDashboardClient({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div
               role="group"
+              data-testid="language-switcher"
               aria-label={t.nav.languageLabel}
-              className="hidden sm:inline-flex items-center rounded-lg border border-white/15 bg-white/5 p-0.5 text-[11px] font-semibold"
+              className="inline-flex items-center rounded-lg border border-white/15 bg-white/5 p-0.5 text-[11px] font-semibold"
             >
               {SUPPORTED_LOCALES.map((loc) => (
                 <button
                   key={loc}
                   type="button"
+                  data-testid={`lang-btn-${loc}`}
                   onClick={() => setLocale(loc)}
                   aria-pressed={locale === loc}
                   className={`rounded-md px-2 py-1 transition-colors whitespace-nowrap ${
@@ -1683,6 +1713,11 @@ export function AdminDashboardClient({
                                       ? t.statuses.draft
                                       : t.statuses.published
                                   }
+                                  aria-label={
+                                    p.status === 'published'
+                                      ? `${t.statuses.draft}: ${localizedProp.title}`
+                                      : `${t.statuses.published}: ${localizedProp.title}`
+                                  }
                                   className="rounded-lg border border-[#E2DDD0] p-2 text-[#123D32] hover:bg-[#F7F5EF]"
                                 >
                                   {p.status === 'published' ? (
@@ -1699,6 +1734,11 @@ export function AdminDashboardClient({
                                       ? t.admin.toggleFeatureOff
                                       : t.admin.toggleFeatureOn
                                   }
+                                  aria-label={
+                                    p.featured
+                                      ? `${t.admin.toggleFeatureOff}: ${localizedProp.title}`
+                                      : `${t.admin.toggleFeatureOn}: ${localizedProp.title}`
+                                  }
                                   className="rounded-lg border border-[#E2DDD0] p-2 hover:bg-[#F7F5EF]"
                                 >
                                   <Star
@@ -1713,6 +1753,7 @@ export function AdminDashboardClient({
                                   type="button"
                                   onClick={() => openEditPropertyForm(p)}
                                   title={t.common.edit}
+                                  aria-label={`${t.common.edit}: ${localizedProp.title}`}
                                   className="rounded-lg border border-[#E2DDD0] p-2 text-[#123D32] hover:bg-[#F7F5EF]"
                                 >
                                   <Pencil className="size-4" />
@@ -1721,6 +1762,7 @@ export function AdminDashboardClient({
                                   type="button"
                                   onClick={() => setDeleteCandidate(p)}
                                   title={t.common.delete}
+                                  aria-label={`${t.common.delete}: ${localizedProp.title}`}
                                   className="rounded-lg border border-[#E2DDD0] p-2 text-red-700 hover:bg-red-50"
                                 >
                                   <Trash2 className="size-4" />
@@ -3004,7 +3046,7 @@ export function AdminDashboardClient({
                             type="button"
                             onClick={() => moveImage(idx, -1)}
                             disabled={idx === 0}
-                            aria-label="Move up"
+                            aria-label={t.admin.form.moveUp}
                             className="p-1 text-[#58655E] disabled:opacity-30"
                           >
                             <ArrowUp className="size-3.5" />
@@ -3013,7 +3055,7 @@ export function AdminDashboardClient({
                             type="button"
                             onClick={() => moveImage(idx, 1)}
                             disabled={idx === form.images.length - 1}
-                            aria-label="Move down"
+                            aria-label={t.admin.form.moveDown}
                             className="p-1 text-[#58655E] disabled:opacity-30"
                           >
                             <ArrowDown className="size-3.5" />

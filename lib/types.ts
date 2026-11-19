@@ -411,6 +411,9 @@ export interface MapPropertyMarker {
   currency: 'MAD'
   city: string
   neighborhood: string
+  city_id?: string | null
+  neighborhood_id?: string | null
+  translations?: PropertyTranslations
   location_visibility?: LocationVisibility
   surface_area: number
   bedrooms: number
@@ -428,7 +431,9 @@ export interface MapPropertiesFilters {
   regionId?: string
   provinceId?: string
   cityId?: string
+  neighborhoodId?: string
   city?: string
+  neighborhood?: string
   type?: string
   transaction?: TransactionType | CanonicalTransactionTypeCode | ''
   minPrice?: number | null

@@ -485,14 +485,14 @@ export function getLocalizedMapMarker(
   const resolvedCatalog = catalog || buildDefaultCatalog('local-demo')
   const localizedCity = resolveLocalizedCityName(
     marker.city,
-    null,
+    marker.city_id ?? null,
     resolvedCatalog.locations,
     locale,
   )
   const localizedNeighborhood = resolveLocalizedNeighborhoodName(
     marker.neighborhood,
-    null,
-    null,
+    marker.neighborhood_id ?? null,
+    marker.city_id ?? null,
     resolvedCatalog.locations,
     locale,
   )
@@ -502,20 +502,23 @@ export function getLocalizedMapMarker(
     resolvedCatalog.propertyTypes,
     locale,
   )
+  const storedTx = marker.translations?.[locale]
   const demoTx =
     DEMO_PROPERTY_TRANSLATIONS[marker.slug]?.[locale] ||
     DEMO_PROPERTY_TRANSLATIONS[marker.id]?.[locale]
 
+  const rawTitle = storedTx?.title?.trim() || demoTx?.title || ''
   const title =
-    demoTx?.title ||
-    (!containsArabicText(marker.title)
-      ? marker.title
-      : buildFallbackPropertyTitle(
-          localizedType,
-          localizedCity,
-          localizedNeighborhood,
-          locale,
-        ))
+    rawTitle && !containsArabicText(rawTitle)
+      ? rawTitle
+      : !containsArabicText(marker.title)
+        ? marker.title
+        : buildFallbackPropertyTitle(
+            localizedType,
+            localizedCity,
+            localizedNeighborhood,
+            locale,
+          )
 
   return {
     ...marker,

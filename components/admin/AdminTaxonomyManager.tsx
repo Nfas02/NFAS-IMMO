@@ -211,7 +211,9 @@ export function AdminTaxonomyManager({
       name_fr: item.name_fr,
       name_en: item.name_en || '',
       legacy_labels_text:
-        'legacy_labels' in item ? item.legacy_labels.join('، ') : '',
+        'legacy_labels' in item
+          ? item.legacy_labels.join(locale === 'ar' ? '، ' : ', ')
+          : '',
       legacy_code:
         'legacy_code' in item && item.legacy_code === 'rent' ? 'rent' : 'sale',
       sort_order: String(item.sort_order),
@@ -494,7 +496,7 @@ export function AdminTaxonomyManager({
                     {kind === 'property_types' && (
                       <td className="py-3 px-4 text-xs text-[#58655E]">
                         {'legacy_labels' in item && item.legacy_labels.length > 0
-                          ? item.legacy_labels.join('، ')
+                          ? item.legacy_labels.join(locale === 'ar' ? '، ' : ', ')
                           : '—'}
                       </td>
                     )}
