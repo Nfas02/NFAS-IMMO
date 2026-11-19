@@ -1,18 +1,29 @@
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
 import { PropertiesCatalogClient } from '@/components/PropertiesCatalogClient'
+import { getDictionary, localizePath } from '@/lib/i18n'
+import { getServerLocale } from '@/lib/i18n-server'
 import { listPublicProperties } from '@/lib/repository'
 import type { PropertySearchParams } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
 
-export const metadata: Metadata = {
-  title: 'تصفح العقارات في المغرب',
-  description:
-    'ابحث في قائمة الفلل، الشقق، والأراضي المتوفرة للبيع والكراء في بنسليمان، المنصورية، بوزنيقة، والدار البيضاء.',
-  alternates: {
-    canonical: '/properties',
-  },
+export async function generateMetadata(): Promise<Metadata> {
+  const locale = await getServerLocale()
+  const t = getDictionary(locale)
+  return {
+    title: t.seo.catalogTitle,
+    description: t.seo.catalogDescription,
+    alternates: {
+      canonical: localizePath('/properties', locale),
+      languages: {
+        ar: '/properties',
+        fr: '/fr/properties',
+        en: '/en/properties',
+        'x-default': '/properties',
+      },
+    },
+  }
 }
 
 function toNum(v: string | undefined): number | null {

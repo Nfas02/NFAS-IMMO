@@ -18,7 +18,19 @@ import {
   PropertyDetailActions,
   PropertyGalleryClient,
 } from '@/components/PropertyGalleryClient'
+import { buildDefaultCatalog, filterActiveCatalog } from '@/lib/catalog-defaults'
+import { getPublicCatalog } from '@/lib/catalog-repository'
 import { buildOsmEmbedUrl } from '@/lib/geo'
+import {
+  getDictionary,
+  getOpenGraphLocale,
+  localizePath,
+} from '@/lib/i18n'
+import {
+  getLocalizedProperty,
+  resolveTransactionBadgeLabel,
+} from '@/lib/i18n-content'
+import { getServerLocale } from '@/lib/i18n-server'
 import { formatMadPrice, formatPropertyPrice } from '@/lib/morocco'
 import { getPublicPropertyBySlug, getSiteSettings } from '@/lib/repository'
 import { getSiteOrigin, resolveSiteAssetUrl, serializeJsonLd } from '@/lib/site'
@@ -30,12 +42,19 @@ export async function generateMetadata({
 }: {
   params: Promise<{ slug: string }>
 }): Promise<Metadata> {
-  const { slug } = await params
+  const [{ slug }, locale, catalog] = await Promise.all([
+    params,
+    getServerLocale(),
+    getPublicCatalog().catch(() =>
+      filterActiveCatalog(buildDefaultCatalog('local-demo')),
+    ),
+  ])
+  const t = getDictionary(locale)
   const { property } = await getPublicPropertyBySlug(slug)
 
   if (!property) {
     return {
-      title: 'عقار غير موجود',
+      title: t.seo.propertyNotFoundTitle,
       robots: {
         index: false,
         follow: false,
@@ -43,27 +62,46 @@ export async function generateMetadata({
     }
   }
 
-  const txLabel = property.transaction_type === 'rent' ? 'للكراء' : 'للبيع'
-  const title = `${property.title} — ${txLabel} في ${property.city}`
-  const description =
-    property.description.slice(0, 155) ||
-    `${property.property_type} ${txLabel} في ${property.city} بمساحة ${property.surface_area} م² وسعر ${formatPropertyPrice(property.price, property.transaction_type)}.`
+  const localizedProp = getLocalizedProperty(property, locale, catalog)
+  const txLabel = resolveTransactionBadgeLabel(
+    property.transaction_type,
+    property.transaction_type_code,
+    catalog.transactionTypes,
+    locale,
+    t.transactions,
+  )
+  const inWord = locale === 'fr' ? 'à' : locale === 'en' ? 'in' : 'في'
+  const title = `${localizedProp.title} — ${txLabel} ${inWord} ${localizedProp.city}`
+  const fallbackDesc =
+    locale === 'fr'
+      ? `${localizedProp.property_type} (${txLabel}) à ${localizedProp.city}, ${property.surface_area} m² — ${formatPropertyPrice(property.price, property.transaction_type, locale)}.`
+      : locale === 'en'
+        ? `${localizedProp.property_type} (${txLabel}) in ${localizedProp.city}, ${property.surface_area} m² — ${formatPropertyPrice(property.price, property.transaction_type, locale)}.`
+        : `${localizedProp.property_type} ${txLabel} في ${localizedProp.city} بمساحة ${property.surface_area} م² وسعر ${formatPropertyPrice(property.price, property.transaction_type, locale)}.`
+  const description = localizedProp.description.slice(0, 155) || fallbackDesc
+  const canonicalPath = localizePath(`/properties/${property.slug}`, locale)
 
   return {
     title,
     description,
     alternates: {
-      canonical: `/properties/${property.slug}`,
+      canonical: canonicalPath,
+      languages: {
+        ar: `/properties/${property.slug}`,
+        fr: `/fr/properties/${property.slug}`,
+        en: `/en/properties/${property.slug}`,
+        'x-default': `/properties/${property.slug}`,
+      },
     },
     openGraph: {
       title,
       description,
       type: 'article',
-      locale: 'ar_MA',
+      locale: getOpenGraphLocale(locale),
       siteName: 'NFAS IMMO',
-      url: `/properties/${property.slug}`,
+      url: canonicalPath,
       images: property.images[0]
-        ? [{ url: property.images[0], alt: property.title }]
+        ? [{ url: property.images[0], alt: localizedProp.title }]
         : undefined,
     },
     twitter: {
@@ -80,7 +118,15 @@ export default async function PropertyDetailPage({
 }: {
   params: Promise<{ slug: string }>
 }) {
-  const { slug } = await params
+  const [{ slug }, locale, catalog] = await Promise.all([
+    params,
+    getServerLocale(),
+    getPublicCatalog().catch(() =>
+      filterActiveCatalog(buildDefaultCatalog('local-demo')),
+    ),
+  ])
+  const t = getDictionary(locale)
+
   const [{ property, similar }, settings] = await Promise.all([
     getPublicPropertyBySlug(slug),
     getSiteSettings(),
@@ -90,30 +136,40 @@ export default async function PropertyDetailPage({
     notFound()
   }
 
-  const txLabel = property.transaction_type === 'rent' ? 'للكراء' : 'للبيع'
-  const locationText = property.neighborhood
-    ? `${property.city} — ${property.neighborhood}`
-    : property.city
+  const localizedProp = getLocalizedProperty(property, locale, catalog)
+  const txLabel = resolveTransactionBadgeLabel(
+    property.transaction_type,
+    property.transaction_type_code,
+    catalog.transactionTypes,
+    locale,
+    t.transactions,
+  )
+  const locationText = localizedProp.neighborhood
+    ? `${localizedProp.city} — ${localizedProp.neighborhood}`
+    : localizedProp.city
 
   const osmUrl = buildOsmEmbedUrl(property.latitude, property.longitude)
 
   const isUnavailable = property.status !== 'published'
   const unavailableLabel =
     property.status === 'sold'
-      ? 'تم بيع هذا العقار'
+      ? t.propertyDetail.unavailableSold
       : property.status === 'rented'
-        ? 'تم كراء هذا العقار'
-        : 'هذا العقار غير متاح حالياً'
+        ? t.propertyDetail.unavailableRented
+        : t.propertyDetail.unavailableDefault
 
   const baseUrl = getSiteOrigin()
+  const homePath = localizePath('/', locale)
+  const propertiesPath = localizePath('/properties', locale)
+  const detailPath = localizePath(`/properties/${property.slug}`, locale)
 
   const jsonLd = [
     {
       '@context': 'https://schema.org',
       '@type': 'RealEstateListing',
-      name: property.title,
-      description: property.description,
-      url: `${baseUrl}/properties/${property.slug}`,
+      name: localizedProp.title,
+      description: localizedProp.description,
+      url: `${baseUrl}${detailPath}`,
       ...(property.images[0]
         ? { image: resolveSiteAssetUrl(property.images[0]) }
         : {}),
@@ -133,20 +189,20 @@ export default async function PropertyDetailPage({
         {
           '@type': 'ListItem',
           position: 1,
-          name: 'الرئيسية',
-          item: `${baseUrl}/`,
+          name: t.nav.home,
+          item: `${baseUrl}${homePath}`,
         },
         {
           '@type': 'ListItem',
           position: 2,
-          name: 'العقارات',
-          item: `${baseUrl}/properties`,
+          name: t.nav.properties,
+          item: `${baseUrl}${propertiesPath}`,
         },
         {
           '@type': 'ListItem',
           position: 3,
-          name: property.title,
-          item: `${baseUrl}/properties/${property.slug}`,
+          name: localizedProp.title,
+          item: `${baseUrl}${detailPath}`,
         },
       ],
     },
@@ -163,18 +219,20 @@ export default async function PropertyDetailPage({
 
       <main className="flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-10 py-8 space-y-12">
         <nav
-          aria-label="مسار التنقل"
+          aria-label={t.propertyDetail.breadcrumbAria}
           className="flex flex-wrap items-center gap-2 text-xs text-[#58655E]"
         >
-          <Link href="/" className="hover:text-[#123D32]">
-            الرئيسية
+          <Link href={homePath} className="hover:text-[#123D32]">
+            {t.nav.home}
           </Link>
-          <ChevronLeft className="size-3.5" />
-          <Link href="/properties" className="hover:text-[#123D32]">
-            العقارات
+          <ChevronLeft className="size-3.5 ltr:rotate-180" />
+          <Link href={propertiesPath} className="hover:text-[#123D32]">
+            {t.nav.properties}
           </Link>
-          <ChevronLeft className="size-3.5" />
-          <span className="font-semibold text-[#123D32]">{property.title}</span>
+          <ChevronLeft className="size-3.5 ltr:rotate-180" />
+          <span className="font-semibold text-[#123D32]">
+            {localizedProp.title}
+          </span>
         </nav>
 
         {isUnavailable && (
@@ -182,7 +240,7 @@ export default async function PropertyDetailPage({
             role="status"
             className="rounded-xl bg-amber-50 border border-amber-200 px-5 py-3.5 text-sm font-semibold text-amber-900"
           >
-            {unavailableLabel} — يمكنك تصفح العقارات المشابهة أدناه أو التواصل معنا لخيارات بديلة.
+            {unavailableLabel} — {t.propertyDetail.unavailableSuffix}
           </div>
         )}
 
@@ -190,7 +248,7 @@ export default async function PropertyDetailPage({
           <div className="lg:col-span-8 space-y-8">
             <PropertyGalleryClient
               images={property.images}
-              title={property.title}
+              title={localizedProp.title}
             />
 
             <section className="rounded-2xl bg-white border border-[#E2DDD0] p-6 sm:p-8 space-y-6">
@@ -199,37 +257,41 @@ export default async function PropertyDetailPage({
                   <span className="rounded-md bg-[#123D32] px-2.5 py-1 font-semibold text-white">
                     {txLabel}
                   </span>
-                  <span>{property.property_type}</span>
+                  <span>{localizedProp.property_type}</span>
                   {property.is_demo && (
                     <>
                       <span aria-hidden="true">·</span>
                       <span className="font-medium text-[#9B7732]">
-                        عقار تجريبي للعرض
+                        {t.common.demoListingNote}
                       </span>
                     </>
                   )}
                 </div>
 
                 <h1 className="text-2xl sm:text-3xl font-bold text-[#123D32]">
-                  {property.title}
+                  {localizedProp.title}
                 </h1>
 
                 <p className="flex items-center gap-2 text-sm text-[#58655E]">
                   <MapPin className="size-4 text-[#C6A052] shrink-0" />
-                  <span>{property.address || locationText}</span>
+                  <span>{localizedProp.address || locationText}</span>
                 </p>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-5 border-y border-[#ECE8DD]">
                 <div>
-                  <p className="text-xs text-[#58655E]">المساحة</p>
+                  <p className="text-xs text-[#58655E]">{t.propertyDetail.area}</p>
                   <p className="mt-1 flex items-center gap-1.5 text-base font-bold tabular-nums text-[#123D32]">
                     <Maximize2 className="size-4 text-[#C6A052]" />
-                    <span>{property.surface_area} م²</span>
+                    <span>
+                      {property.surface_area} {t.common.sqm}
+                    </span>
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-[#58655E]">الغرف</p>
+                  <p className="text-xs text-[#58655E]">
+                    {t.propertyDetail.bedrooms}
+                  </p>
                   <p className="mt-1 flex items-center gap-1.5 text-base font-bold tabular-nums text-[#123D32]">
                     <BedDouble className="size-4 text-[#C6A052]" />
                     <span>
@@ -238,7 +300,9 @@ export default async function PropertyDetailPage({
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-[#58655E]">الحمامات</p>
+                  <p className="text-xs text-[#58655E]">
+                    {t.propertyDetail.bathrooms}
+                  </p>
                   <p className="mt-1 flex items-center gap-1.5 text-base font-bold tabular-nums text-[#123D32]">
                     <Bath className="size-4 text-[#C6A052]" />
                     <span>
@@ -247,29 +311,32 @@ export default async function PropertyDetailPage({
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-[#58655E]">النوع</p>
+                  <p className="text-xs text-[#58655E]">{t.propertyDetail.type}</p>
                   <p className="mt-1 text-base font-bold text-[#123D32]">
-                    {property.property_type}
+                    {localizedProp.property_type}
                   </p>
                 </div>
               </div>
 
               <div className="space-y-3">
-                <h2 className="text-lg font-bold text-[#123D32]">وصف العقار</h2>
+                <h2 className="text-lg font-bold text-[#123D32]">
+                  {t.propertyDetail.descriptionHeading}
+                </h2>
                 <p className="text-sm sm:text-base leading-8 text-[#202923] whitespace-pre-line">
-                  {property.description || 'لا يوجد وصف مفصل مضاف لهذا العقار.'}
+                  {localizedProp.description || t.propertyDetail.noDescription}
                 </p>
               </div>
 
-              {(property.features.length > 0 || property.amenities.length > 0) && (
+              {(localizedProp.features.length > 0 ||
+                localizedProp.amenities.length > 0) && (
                 <div className="grid gap-6 sm:grid-cols-2 pt-4 border-t border-[#ECE8DD]">
-                  {property.features.length > 0 && (
+                  {localizedProp.features.length > 0 && (
                     <div className="space-y-3">
                       <h3 className="text-sm font-bold text-[#123D32]">
-                        مميزات العقار
+                        {t.propertyDetail.featuresHeading}
                       </h3>
                       <ul className="space-y-2 text-sm text-[#202923]">
-                        {property.features.map((feat) => (
+                        {localizedProp.features.map((feat) => (
                           <li key={feat} className="flex items-center gap-2">
                             <Check className="size-4 text-[#C6A052] shrink-0" />
                             <span>{feat}</span>
@@ -279,13 +346,13 @@ export default async function PropertyDetailPage({
                     </div>
                   )}
 
-                  {property.amenities.length > 0 && (
+                  {localizedProp.amenities.length > 0 && (
                     <div className="space-y-3">
                       <h3 className="text-sm font-bold text-[#123D32]">
-                        المرافق والخدمات القريبة
+                        {t.propertyDetail.amenitiesHeading}
                       </h3>
                       <ul className="space-y-2 text-sm text-[#202923]">
-                        {property.amenities.map((item) => (
+                        {localizedProp.amenities.map((item) => (
                           <li key={item} className="flex items-center gap-2">
                             <Check className="size-4 text-[#123D32] shrink-0" />
                             <span>{item}</span>
@@ -300,11 +367,11 @@ export default async function PropertyDetailPage({
               {osmUrl && (
                 <div className="pt-4 border-t border-[#ECE8DD] space-y-3">
                   <h3 className="text-sm font-bold text-[#123D32]">
-                    الموقع التقريبي على الخريطة
+                    {t.propertyDetail.mapHeading}
                   </h3>
                   <div className="h-72 w-full overflow-hidden rounded-xl border border-[#E2DDD0]">
                     <iframe
-                      title={`خريطة ${property.title}`}
+                      title={`${t.propertyDetail.mapTitlePrefix} ${localizedProp.title}`}
                       src={osmUrl}
                       className="size-full border-0"
                       loading="lazy"
@@ -318,16 +385,20 @@ export default async function PropertyDetailPage({
           <aside className="lg:col-span-4 space-y-6 lg:sticky lg:top-24">
             <div className="rounded-2xl bg-white border border-[#E2DDD0] p-6 space-y-5">
               <div className="pb-4 border-b border-[#ECE8DD]">
-                <p className="text-xs text-[#58655E]">السعر المطلوب</p>
+                <p className="text-xs text-[#58655E]">
+                  {t.propertyDetail.askingPrice}
+                </p>
                 <p className="mt-1 text-3xl font-extrabold tabular-nums text-[#123D32]">
-                  {formatMadPrice(property.price)}
+                  {formatMadPrice(property.price, locale)}
                 </p>
                 {property.transaction_type === 'rent' && (
-                  <p className="mt-1 text-xs text-[#58655E]">شهرياً</p>
+                  <p className="mt-1 text-xs text-[#58655E]">
+                    {t.common.perMonth}
+                  </p>
                 )}
               </div>
 
-              <PropertyDetailActions property={property} />
+              <PropertyDetailActions property={localizedProp} />
 
               {settings.phone && (
                 <a
@@ -343,8 +414,8 @@ export default async function PropertyDetailPage({
             <InquiryForm
               defaultType={property.transaction_type === 'rent' ? 'rent' : 'buy'}
               propertyId={property.id}
-              propertyTitle={property.title}
-              heading="اطلب معاينة أو استفسر عن العقار"
+              propertyTitle={localizedProp.title}
+              heading={t.propertyDetail.inquiryHeading}
               showTypeSelector={false}
             />
           </aside>
@@ -352,7 +423,9 @@ export default async function PropertyDetailPage({
 
         {similar.length > 0 && (
           <section className="pt-8 border-t border-[#E2DDD0] space-y-6">
-            <h2 className="text-2xl font-bold text-[#123D32]">عقارات مشابهة</h2>
+            <h2 className="text-2xl font-bold text-[#123D32]">
+              {t.propertyDetail.similarHeading}
+            </h2>
             <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
               {similar.map((item) => (
                 <PropertyCard key={item.id} property={item} />

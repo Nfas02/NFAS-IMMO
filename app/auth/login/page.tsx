@@ -6,11 +6,12 @@ import { Suspense, useState, type FormEvent } from 'react'
 import { Eye, EyeOff, LogIn } from 'lucide-react'
 import { AuthCardLayout } from '@/components/auth/AuthCardLayout'
 import { usePlatform } from '@/components/PlatformProvider'
+import { LOCALE_HEADER_NAME, localizePath } from '@/lib/i18n'
 
 function LoginFormInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { refreshAuth, showToast } = usePlatform()
+  const { locale, refreshAuth, showToast, t } = usePlatform()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -19,10 +20,10 @@ function LoginFormInner() {
   const [error, setError] = useState<string | null>(() => {
     const code = searchParams.get('error')
     if (code === 'verification_failed') {
-      return 'انتهت صلاحية رابط التحقق أو أنه غير صالح. يرجى طلب رابط جديد أو تسجيل الدخول.'
+      return t.auth.verificationFailedError
     }
     if (code === 'auth_not_configured') {
-      return 'خدمة المصادقة السحابية غير مهيأة بعد في هذه البيئة.'
+      return t.auth.authNotConfiguredError
     }
     return null
   })
@@ -35,7 +36,10 @@ function LoginFormInner() {
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [LOCALE_HEADER_NAME]: locale,
+        },
         body: JSON.stringify({ email, password }),
       })
       const data = (await res.json()) as {
@@ -46,25 +50,25 @@ function LoginFormInner() {
       }
 
       if (!res.ok) {
-        setError(data.error || 'تعذر تسجيل الدخول. يرجى التحقق من البيانات.')
+        setError(data.error || t.auth.loginErrorDefault)
         return
       }
 
       await refreshAuth()
-      showToast(data.message || 'تم تسجيل الدخول بنجاح.')
+      showToast(data.message || t.auth.loginSuccessDefault)
 
       const rawNext = searchParams.get('next') || ''
       const safeNext =
         rawNext.startsWith('/') && !rawNext.startsWith('//')
-          ? rawNext
+          ? localizePath(rawNext, locale)
           : data.user?.role === 'admin' || data.user?.role === 'super_admin'
-            ? '/admin'
-            : '/'
+            ? localizePath('/admin', locale)
+            : localizePath('/', locale)
 
       router.push(safeNext)
       router.refresh()
     } catch {
-      setError('حدث خطأ في الاتصال بالخادم. يرجى المحاولة لاحقاً.')
+      setError(t.common.connectionError)
     } finally {
       setLoading(false)
     }
@@ -72,17 +76,17 @@ function LoginFormInner() {
 
   return (
     <AuthCardLayout
-      title="تسجيل الدخول"
-      subtitle="ادخل إلى حسابك في NFAS IMMO لإدارة مفضلاتك ومتابعة طلباتك وإعلاناتك العقارية."
+      title={t.auth.loginTitle}
+      subtitle={t.auth.loginSubtitle}
       footerLink={{
-        text: 'ليس لديك حساب بعد؟',
-        linkLabel: 'إنشاء حساب جديد',
+        text: t.auth.noAccountText,
+        linkLabel: t.auth.createAccountLink,
         href: '/auth/register',
       }}
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
-          <span>البريد الإلكتروني *</span>
+          <span>{t.auth.emailLabel}</span>
           <input
             type="email"
             required
@@ -90,8 +94,8 @@ function LoginFormInner() {
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@example.com"
-            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+            placeholder={t.auth.emailPlaceholder}
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
           />
         </label>
 
@@ -101,13 +105,13 @@ function LoginFormInner() {
               htmlFor="login-password"
               className="font-medium text-[#58655E]"
             >
-              كلمة المرور *
+              {t.auth.passwordLabel}
             </label>
             <Link
-              href="/auth/forgot-password"
+              href={localizePath('/auth/forgot-password', locale)}
               className="font-semibold text-[#123D32] hover:text-[#C6A052] transition-colors"
             >
-              نسيت كلمة المرور؟
+              {t.auth.forgotPasswordLink}
             </Link>
           </div>
           <div className="relative">
@@ -120,15 +124,15 @@ function LoginFormInner() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 pl-11 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+              className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 pe-11 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
             />
             <button
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
               aria-label={
-                showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'
+                showPassword ? t.auth.hidePassword : t.auth.showPassword
               }
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-[#58655E] hover:text-[#123D32]"
+              className="absolute end-3 top-1/2 -translate-y-1/2 text-[#58655E] hover:text-[#123D32]"
             >
               {showPassword ? (
                 <EyeOff className="size-4" />
@@ -154,7 +158,7 @@ function LoginFormInner() {
           className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#123D32] px-6 py-3.5 text-sm font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60 transition-colors"
         >
           <LogIn className="size-4 text-[#C6A052]" />
-          <span>{loading ? 'جاري التحقق...' : 'تسجيل الدخول'}</span>
+          <span>{loading ? t.auth.loggingIn : t.auth.loginBtn}</span>
         </button>
       </form>
     </AuthCardLayout>

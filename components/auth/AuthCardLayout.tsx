@@ -6,6 +6,7 @@ import { Info, ShieldCheck } from 'lucide-react'
 import { Footer } from '@/components/Footer'
 import { Navbar } from '@/components/Navbar'
 import { usePlatform } from '@/components/PlatformProvider'
+import { localizePath } from '@/lib/i18n'
 
 interface AuthCardLayoutProps {
   badge?: string
@@ -20,16 +21,17 @@ interface AuthCardLayoutProps {
 }
 
 export function AuthCardLayout({
-  badge = 'بوابة الحسابات — NFAS IMMO',
+  badge,
   title,
   subtitle,
   children,
   footerLink,
 }: AuthCardLayoutProps) {
-  const { authConfigured } = usePlatform()
+  const { authConfigured, dir, locale, t } = usePlatform()
+  const resolvedBadge = badge || t.auth.portalBadge
 
   return (
-    <div dir="rtl" className="min-h-screen flex flex-col bg-[#F7F5EF] text-[#202923]">
+    <div dir={dir} className="min-h-screen flex flex-col bg-[#F7F5EF] text-[#202923]">
       <Navbar />
 
       <main className="flex-1 mx-auto w-full max-w-xl px-4 sm:px-6 py-12 sm:py-16">
@@ -38,7 +40,7 @@ export function AuthCardLayout({
             <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-[#123D32] text-[#C6A052] border border-[#C6A052]/40">
               <ShieldCheck className="size-6" />
             </div>
-            <p className="text-xs font-bold text-[#9B7732]">{badge}</p>
+            <p className="text-xs font-bold text-[#9B7732]">{resolvedBadge}</p>
             <h1 className="text-2xl sm:text-3xl font-bold text-[#123D32]">
               {title}
             </h1>
@@ -52,10 +54,7 @@ export function AuthCardLayout({
             >
               <Info className="size-4 shrink-0 mt-0.5 text-amber-700" />
               <p>
-                <strong>الوضع المحلي التجريبي (local-demo):</strong> لم يتم ربط
-                مشروع Supabase بعد في إعدادات البيئة. عند إضافة مفاتيح Supabase
-                في ملف البيئة، ستعمل جميع عمليات التسجيل وتسجيل الدخول واستعادة
-                كلمة المرور وتأكيد البريد الإلكتروني تلقائياً.
+                <strong>{t.auth.demoTitle}</strong> {t.auth.demoBody}
               </p>
             </div>
           )}
@@ -66,7 +65,7 @@ export function AuthCardLayout({
             <p className="pt-4 border-t border-[#ECE8DD] text-center text-xs text-[#58655E]">
               {footerLink.text}{' '}
               <Link
-                href={footerLink.href}
+                href={localizePath(footerLink.href, locale)}
                 className="font-bold text-[#123D32] hover:text-[#C6A052] underline underline-offset-4 transition-colors"
               >
                 {footerLink.linkLabel}

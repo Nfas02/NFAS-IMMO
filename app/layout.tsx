@@ -5,6 +5,17 @@ import { PlatformOverlays } from '@/components/PlatformOverlays'
 import { PlatformProvider } from '@/components/PlatformProvider'
 import { buildDefaultCatalog, filterActiveCatalog } from '@/lib/catalog-defaults'
 import { getPublicCatalog } from '@/lib/catalog-repository'
+import {
+  getDictionary,
+  getLocaleDirection,
+  getOpenGraphLocale,
+  localizePath,
+} from '@/lib/i18n'
+import {
+  getLocalizedLocationName,
+  getLocalizedSiteSettings,
+} from '@/lib/i18n-content'
+import { getServerLocale } from '@/lib/i18n-server'
 import { getSiteSettings } from '@/lib/repository'
 import { getSiteOrigin, serializeJsonLd } from '@/lib/site'
 import { getSupabaseEnv } from '@/lib/supabase-server'
@@ -24,12 +35,11 @@ const cairo = Cairo({
   display: 'swap',
 })
 
-const DEFAULT_SEO_TITLE = 'NFAS IMMO | عقارات بنسليمان والمغرب'
-const DEFAULT_SEO_DESCRIPTION =
-  'منصة NFAS IMMO العقارية في المغرب: فلل، شقق، وأراضٍ للبيع والكراء في بنسليمان والمنصورية وبوزنيقة.'
-
 export async function generateMetadata(): Promise<Metadata> {
-  const settings = await getSiteSettings().catch(() => ({
+  const locale = await getServerLocale()
+  const t = getDictionary(locale)
+
+  const rawSettings = await getSiteSettings().catch(() => ({
     id: 1,
     agency_name: 'NFAS IMMO',
     phone: '',
@@ -38,13 +48,43 @@ export async function generateMetadata(): Promise<Metadata> {
     address: 'بنسليمان، المغرب',
     hero_title: '',
     hero_subtitle: '',
-    seo_title: DEFAULT_SEO_TITLE,
-    seo_description: DEFAULT_SEO_DESCRIPTION,
+    seo_title: t.seo.defaultTitle,
+    seo_description: t.seo.defaultDescription,
     updated_at: '',
   }))
+
+  const settings = getLocalizedSiteSettings(rawSettings, locale)
   const siteUrl = getSiteOrigin()
-  const resolvedTitle = settings.seo_title || DEFAULT_SEO_TITLE
-  const resolvedDescription = settings.seo_description || DEFAULT_SEO_DESCRIPTION
+  const resolvedTitle = settings.seo_title || t.seo.defaultTitle
+  const resolvedDescription = settings.seo_description || t.seo.defaultDescription
+  const canonicalPath = localizePath('/', locale)
+
+  const keywordsByLocale = {
+    ar: [
+      'عقارات بنسليمان',
+      'فيلا للبيع بنسليمان',
+      'شقق المنصورية',
+      'أراضي بوزنيقة',
+      'وكالة عقارية المغرب',
+      'NFAS IMMO',
+    ],
+    fr: [
+      'immobilier Benslimane',
+      'villa à vendre Benslimane',
+      'appartements El Mansouria',
+      'terrains Bouznika',
+      'agence immobilière Maroc',
+      'NFAS IMMO',
+    ],
+    en: [
+      'Benslimane real estate',
+      'villa for sale Benslimane',
+      'El Mansouria apartments',
+      'Bouznika land',
+      'Morocco real estate agency',
+      'NFAS IMMO',
+    ],
+  }[locale]
 
   return {
     metadataBase: new URL(siteUrl),
@@ -53,20 +93,19 @@ export async function generateMetadata(): Promise<Metadata> {
       template: '%s | NFAS IMMO',
     },
     description: resolvedDescription,
-    keywords: [
-      'عقارات بنسليمان',
-      'فيلا للبيع بنسليمان',
-      'شقق المنصورية',
-      'أراضي بوزنيقة',
-      'وكالة عقارية المغرب',
-      'NFAS IMMO',
-    ],
+    keywords: keywordsByLocale,
     alternates: {
-      canonical: '/',
+      canonical: canonicalPath,
+      languages: {
+        ar: '/',
+        fr: '/fr',
+        en: '/en',
+        'x-default': '/',
+      },
     },
     openGraph: {
       type: 'website',
-      locale: 'ar_MA',
+      locale: getOpenGraphLocale(locale),
       siteName: settings.agency_name || 'NFAS IMMO',
       title: resolvedTitle,
       description: resolvedDescription,
@@ -75,7 +114,7 @@ export async function generateMetadata(): Promise<Metadata> {
           url: '/images/hero-villa.jpg',
           width: 1200,
           height: 675,
-          alt: 'NFAS IMMO - عقارات مختارة في المغرب',
+          alt: t.seo.ogAlt,
         },
       ],
     },
@@ -106,7 +145,11 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode
 }>) {
-  const [settings, initialCatalog] = await Promise.all([
+  const locale = await getServerLocale()
+  const dir = getLocaleDirection(locale)
+  const t = getDictionary(locale)
+
+  const [rawSettings, initialCatalog] = await Promise.all([
     getSiteSettings().catch(() => ({
       id: 1,
       agency_name: 'NFAS IMMO',
@@ -116,8 +159,8 @@ export default async function RootLayout({
       address: 'بنسليمان، جهة الدار البيضاء - سطات، المغرب',
       hero_title: 'نجد لك المكان المناسب بثقة ووضوح',
       hero_subtitle: '',
-      seo_title: DEFAULT_SEO_TITLE,
-      seo_description: DEFAULT_SEO_DESCRIPTION,
+      seo_title: t.seo.defaultTitle,
+      seo_description: t.seo.defaultDescription,
       updated_at: '',
     })),
     getPublicCatalog().catch(() =>
@@ -125,35 +168,39 @@ export default async function RootLayout({
     ),
   ])
 
+  const localizedSettings = getLocalizedSiteSettings(rawSettings, locale)
   const authConfigured = getSupabaseEnv().configured
   const siteUrl = getSiteOrigin()
   const activeCities = initialCatalog.locations
     .filter((l) => l.location_type === 'city_commune')
-    .map((l) => l.name_ar)
+    .map((l) => getLocalizedLocationName(l, locale))
+
+  const fallbackCities =
+    locale === 'ar'
+      ? ['بنسليمان', 'المنصورية', 'بوزنيقة', 'الدار البيضاء', 'المحمدية']
+      : ['Benslimane', 'El Mansouria', 'Bouznika', 'Casablanca', 'Mohammedia']
 
   const structuredData = {
     '@context': 'https://schema.org',
     '@type': 'RealEstateAgent',
-    name: settings.agency_name || 'NFAS IMMO',
-    description: settings.seo_description || DEFAULT_SEO_DESCRIPTION,
-    url: siteUrl,
-    telephone: settings.phone,
-    email: settings.email,
+    name: localizedSettings.agency_name || 'NFAS IMMO',
+    description: localizedSettings.seo_description || t.seo.defaultDescription,
+    url: `${siteUrl}${localizePath('/', locale)}`,
+    telephone: rawSettings.phone,
+    email: rawSettings.email,
     address: {
       '@type': 'PostalAddress',
-      addressLocality: settings.address || 'بنسليمان',
+      addressLocality:
+        localizedSettings.address || (locale === 'ar' ? 'بنسليمان' : 'Benslimane'),
       addressCountry: 'MA',
     },
-    areaServed:
-      activeCities.length > 0
-        ? activeCities
-        : ['بنسليمان', 'المنصورية', 'بوزنيقة', 'الدار البيضاء', 'المحمدية'],
+    areaServed: activeCities.length > 0 ? activeCities : fallbackCities,
   }
 
   return (
     <html
-      lang="ar"
-      dir="rtl"
+      lang={locale}
+      dir={dir}
       className={`${tajawal.variable} ${cairo.variable} scroll-smooth`}
     >
       <body className="antialiased bg-[#F7F5EF] text-[#202923]">
@@ -162,7 +209,8 @@ export default async function RootLayout({
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }}
         />
         <PlatformProvider
-          initialSettings={settings}
+          initialLocale={locale}
+          initialSettings={rawSettings}
           initialCatalog={initialCatalog}
           initialAuthConfigured={authConfigured}
         >

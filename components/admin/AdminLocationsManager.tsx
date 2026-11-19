@@ -15,14 +15,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { usePlatform } from '@/components/PlatformProvider'
+import { getLocalizedLocationName } from '@/lib/i18n-content'
 import type { LocationNode, LocationType } from '@/lib/types'
-
-const LEVEL_LABELS: Record<LocationType, string> = {
-  region: 'جهة',
-  province_prefecture: 'إقليم / عمالة',
-  city_commune: 'مدينة / جماعة',
-  neighborhood: 'حي / منطقة',
-}
 
 interface LocationFormState {
   id?: string
@@ -30,6 +25,7 @@ interface LocationFormState {
   parent_id: string
   name_ar: string
   name_fr: string
+  name_en: string
   slug: string
   code: string
   sort_order: string
@@ -44,6 +40,7 @@ const EMPTY_LOCATION_FORM: LocationFormState = {
   parent_id: '',
   name_ar: '',
   name_fr: '',
+  name_en: '',
   slug: '',
   code: '',
   sort_order: '100',
@@ -58,6 +55,10 @@ export function AdminLocationsManager({
 }: {
   onCatalogMutated: () => Promise<void> | void
 }) {
+  const { locale, t } = usePlatform()
+  const mgr = t.admin.locationsMgr
+  const levelLabels = mgr.levels
+
   const [locations, setLocations] = useState<LocationNode[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -78,7 +79,10 @@ export function AdminLocationsManager({
   const loadLocations = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetch('/api/admin/locations', { cache: 'no-store' })
+      const res = await fetch('/api/admin/locations', {
+        cache: 'no-store',
+        headers: { 'x-nfas-locale': locale },
+      })
       const data = (await res.json()) as {
         locations?: LocationNode[]
         error?: string
@@ -86,7 +90,7 @@ export function AdminLocationsManager({
       if (!res.ok) {
         setFeedback({
           type: 'error',
-          text: data.error || 'تعذر تحميل قائمة المواقع الجغرافية.',
+          text: data.error || t.admin.messages.loadError,
         })
         return
       }
@@ -94,16 +98,19 @@ export function AdminLocationsManager({
     } catch {
       setFeedback({
         type: 'error',
-        text: 'تعذر الاتصال بالخادم لتحميل المواقع الجغرافية.',
+        text: t.admin.messages.connectError,
       })
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [locale, t.admin.messages.connectError, t.admin.messages.loadError])
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/admin/locations', { cache: 'no-store' })
+    fetch('/api/admin/locations', {
+      cache: 'no-store',
+      headers: { 'x-nfas-locale': locale },
+    })
       .then(async (res) => {
         const data = (await res.json()) as {
           locations?: LocationNode[]
@@ -113,7 +120,7 @@ export function AdminLocationsManager({
         if (!res.ok) {
           setFeedback({
             type: 'error',
-            text: data.error || 'تعذر تحميل قائمة المواقع الجغرافية.',
+            text: data.error || t.admin.messages.loadError,
           })
           return
         }
@@ -123,7 +130,7 @@ export function AdminLocationsManager({
         if (!cancelled) {
           setFeedback({
             type: 'error',
-            text: 'تعذر الاتصال بالخادم لتحميل المواقع الجغرافية.',
+            text: t.admin.messages.connectError,
           })
         }
       })
@@ -135,7 +142,7 @@ export function AdminLocationsManager({
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [locale, t.admin.messages.connectError, t.admin.messages.loadError])
 
   const byId = useMemo(
     () => new Map(locations.map((loc) => [loc.id, loc])),
@@ -191,9 +198,10 @@ export function AdminLocationsManager({
           return false
         }
         if (q) {
-          const parentName = loc.parent_id ? byId.get(loc.parent_id)?.name_ar || '' : ''
+          const parent = loc.parent_id ? byId.get(loc.parent_id) : undefined
+          const parentName = parent ? `${parent.name_ar} ${parent.name_fr} ${parent.name_en || ''}` : ''
           const hay =
-            `${loc.name_ar} ${loc.name_fr} ${loc.slug} ${loc.code} ${parentName}`.toLowerCase()
+            `${loc.name_ar} ${loc.name_fr} ${loc.name_en || ''} ${loc.slug} ${loc.code} ${parentName}`.toLowerCase()
           if (!hay.includes(q)) return false
         }
         return true
@@ -201,9 +209,12 @@ export function AdminLocationsManager({
       .sort(
         (a, b) =>
           a.sort_order - b.sort_order ||
-          a.name_ar.localeCompare(b.name_ar, 'ar'),
+          getLocalizedLocationName(a, locale).localeCompare(
+            getLocalizedLocationName(b, locale),
+            locale,
+          ),
       )
-  }, [locations, levelFilter, statusFilter, search, byId])
+  }, [locations, levelFilter, statusFilter, search, byId, locale])
 
   function getParentChain(loc: LocationNode): string {
     const names: string[] = []
@@ -213,10 +224,11 @@ export function AdminLocationsManager({
       seen.add(cursorId)
       const parent = byId.get(cursorId)
       if (!parent) break
-      names.push(parent.name_ar)
+      names.push(getLocalizedLocationName(parent, locale))
       cursorId = parent.parent_id
     }
-    return names.length > 0 ? names.join(' ← ') : '—'
+    const sep = locale === 'ar' ? ' ← ' : ' → '
+    return names.length > 0 ? names.join(sep) : '—'
   }
 
   function openCreateModal(defaultType: LocationType = 'city_commune') {
@@ -237,6 +249,7 @@ export function AdminLocationsManager({
       parent_id: loc.parent_id || '',
       name_ar: loc.name_ar,
       name_fr: loc.name_fr,
+      name_en: loc.name_en || '',
       slug: loc.slug,
       code: loc.code,
       sort_order: String(loc.sort_order),
@@ -260,6 +273,7 @@ export function AdminLocationsManager({
       parent_id: form.location_type === 'region' ? null : form.parent_id || null,
       name_ar: form.name_ar.trim(),
       name_fr: form.name_fr.trim(),
+      name_en: form.name_en.trim(),
       slug: form.slug.trim(),
       code: form.code.trim(),
       sort_order: Number(form.sort_order || 100),
@@ -272,23 +286,26 @@ export function AdminLocationsManager({
     try {
       const res = await fetch('/api/admin/locations', {
         method: form.id ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nfas-locale': locale,
+        },
         body: JSON.stringify(payload),
       })
       const data = (await res.json()) as { error?: string; message?: string }
       if (!res.ok) {
-        setFormError(data.error || 'تعذر حفظ الموقع الجغرافي.')
+        setFormError(data.error || t.admin.messages.propertySaveError)
         return
       }
       setFormOpen(false)
       setFeedback({
         type: 'success',
-        text: data.message || 'تم حفظ الموقع الجغرافي بنجاح.',
+        text: data.message || t.admin.messages.propertySaved,
       })
       await loadLocations()
       await onCatalogMutated()
     } catch {
-      setFormError('تعذر الاتصال بالخادم.')
+      setFormError(t.common.connectionError)
     } finally {
       setSaving(false)
     }
@@ -302,25 +319,28 @@ export function AdminLocationsManager({
     try {
       const res = await fetch('/api/admin/locations', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nfas-locale': locale,
+        },
         body: JSON.stringify({ id: loc.id, ...patch }),
       })
       const data = (await res.json()) as { error?: string; message?: string }
       if (!res.ok) {
         setFeedback({
           type: 'error',
-          text: data.error || 'تعذر تحديث حالة الموقع.',
+          text: data.error || t.admin.messages.connectError,
         })
         return
       }
       setFeedback({
         type: 'success',
-        text: data.message || 'تم تحديث حالة الموقع بنجاح.',
+        text: data.message || t.admin.messages.propertySaved,
       })
       await loadLocations()
       await onCatalogMutated()
     } catch {
-      setFeedback({ type: 'error', text: 'تعذر الاتصال بالخادم.' })
+      setFeedback({ type: 'error', text: t.common.connectionError })
     }
   }
 
@@ -331,13 +351,16 @@ export function AdminLocationsManager({
     try {
       const res = await fetch(
         `/api/admin/locations?id=${encodeURIComponent(deleteCandidate.id)}`,
-        { method: 'DELETE' },
+        {
+          method: 'DELETE',
+          headers: { 'x-nfas-locale': locale },
+        },
       )
       const data = (await res.json()) as { error?: string; message?: string }
       if (!res.ok) {
         setFeedback({
           type: 'error',
-          text: data.error || 'تعذر حذف الموقع الجغرافي.',
+          text: data.error || t.admin.messages.connectError,
         })
         setDeleteCandidate(null)
         return
@@ -345,27 +368,23 @@ export function AdminLocationsManager({
       setDeleteCandidate(null)
       setFeedback({
         type: 'success',
-        text: data.message || 'تم حذف الموقع الجغرافي بنجاح.',
+        text: data.message || t.admin.messages.propertyDeleted,
       })
       await loadLocations()
       await onCatalogMutated()
     } catch {
-      setFeedback({ type: 'error', text: 'تعذر الاتصال بالخادم.' })
+      setFeedback({ type: 'error', text: t.common.connectionError })
     } finally {
       setDeleting(false)
     }
   }
 
   return (
-    <section className="space-y-5" aria-label="إدارة المواقع الجغرافية للمغرب">
+    <section className="space-y-5" aria-label={mgr.title}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl bg-white border border-[#E2DDD0] p-5">
         <div className="space-y-1">
-          <h2 className="text-lg font-bold text-[#123D32]">
-            إدارة المواقع الجغرافية للمغرب
-          </h2>
-          <p className="text-xs text-[#58655E]">
-            أضف وعدّل الجهات، الأقاليم والعمالات، المدن والجماعات، والأحياء ديناميكياً دون تعديل الكود. تنعكس التغييرات فوراً في البحث والخريطة ونماذج الإضافة.
-          </p>
+          <h2 className="text-lg font-bold text-[#123D32]">{mgr.title}</h2>
+          <p className="text-xs text-[#58655E]">{mgr.subtitle}</p>
         </div>
 
         <button
@@ -374,7 +393,7 @@ export function AdminLocationsManager({
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#C6A052] px-5 py-2.5 text-xs font-bold text-[#0C2D26] hover:bg-[#d4b064] shrink-0"
         >
           <Plus className="size-4" />
-          <span>إضافة موقع جديد</span>
+          <span>{mgr.addBtn}</span>
         </button>
       </div>
 
@@ -388,7 +407,7 @@ export function AdminLocationsManager({
             onClick={() =>
               setLevelFilter((prev) => (prev === lvl ? 'all' : lvl))
             }
-            className={`rounded-xl border p-4 text-right transition-colors ${
+            className={`rounded-xl border p-4 text-start transition-colors ${
               levelFilter === lvl
                 ? 'border-[#123D32] bg-[#123D32] text-white'
                 : 'border-[#E2DDD0] bg-white text-[#202923] hover:border-[#C6A052]'
@@ -399,7 +418,7 @@ export function AdminLocationsManager({
                 levelFilter === lvl ? 'text-white/80' : 'text-[#58655E]'
               }`}
             >
-              {LEVEL_LABELS[lvl]}
+              {levelLabels[lvl]}
             </p>
             <p
               className={`mt-1 text-2xl font-bold tabular-nums ${
@@ -428,7 +447,7 @@ export function AdminLocationsManager({
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            aria-label="إغلاق التنبيه"
+            aria-label={t.common.close}
           >
             <X className="size-4" />
           </button>
@@ -437,14 +456,14 @@ export function AdminLocationsManager({
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white border border-[#E2DDD0] p-4">
         <div className="relative w-full sm:w-72">
-          <Search className="size-3.5 text-[#58655E] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="size-3.5 text-[#58655E] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="ابحث بالاسم العربي، الفرنسي، أو الرمز..."
-            aria-label="بحث في المواقع الجغرافية"
-            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] pr-9 pl-3 py-2 text-xs text-[#202923] outline-none focus:border-[#123D32]"
+            placeholder={mgr.searchPlaceholder}
+            aria-label={mgr.searchPlaceholder}
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] ps-9 pe-3 py-2 text-xs text-[#202923] outline-none focus:border-[#123D32]"
           />
         </div>
 
@@ -461,22 +480,22 @@ export function AdminLocationsManager({
                     : 'bg-[#F7F5EF] text-[#58655E] hover:text-[#202923]'
                 }`}
               >
-                {lvl === 'all' ? 'كل المستويات' : LEVEL_LABELS[lvl]}
+                {lvl === 'all' ? mgr.allLevels : levelLabels[lvl]}
               </button>
             ),
           )}
 
           <select
-            aria-label="تصفية حسب الحالة"
+            aria-label={mgr.allStatuses}
             value={statusFilter}
             onChange={(e) =>
               setStatusFilter(e.target.value as 'all' | 'active' | 'archived')
             }
             className="rounded-lg border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-1.5 text-xs font-medium text-[#202923]"
           >
-            <option value="all">كل الحالات</option>
-            <option value="active">النشطة فقط</option>
-            <option value="archived">المؤرشفة</option>
+            <option value="all">{mgr.allStatuses}</option>
+            <option value="active">{mgr.activeOnly}</option>
+            <option value="archived">{mgr.archivedOnly}</option>
           </select>
         </div>
       </div>
@@ -485,39 +504,42 @@ export function AdminLocationsManager({
         {loading ? (
           <div className="p-10 flex items-center justify-center gap-2 text-xs text-[#58655E]">
             <Loader2 className="size-4 animate-spin text-[#C6A052]" />
-            <span>جاري تحميل المواقع الجغرافية...</span>
+            <span>{mgr.loading}</span>
           </div>
         ) : filteredLocations.length === 0 ? (
           <div className="p-10 text-center space-y-2 text-xs text-[#58655E]">
             <MapPin className="size-6 mx-auto text-[#C6A052]" />
-            <p>لا توجد مواقع مطابقة لعوامل التصفية الحالية.</p>
+            <p>{mgr.empty}</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-right border-collapse text-xs sm:text-sm">
+            <table className="w-full text-start border-collapse text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-[#E2DDD0] bg-[#F7F5EF] text-xs text-[#58655E]">
-                  <th className="py-3 px-4">الاسم</th>
-                  <th className="py-3 px-4">المستوى</th>
-                  <th className="py-3 px-4">التبعية الهرمية</th>
-                  <th className="py-3 px-3">الترتيب</th>
-                  <th className="py-3 px-4">الحالة</th>
-                  <th className="py-3 px-4 text-left">إجراءات</th>
+                  <th className="py-3 px-4 text-start">{mgr.headers.name}</th>
+                  <th className="py-3 px-4 text-start">{mgr.headers.level}</th>
+                  <th className="py-3 px-4 text-start">{mgr.headers.hierarchy}</th>
+                  <th className="py-3 px-3 text-start">{mgr.headers.order}</th>
+                  <th className="py-3 px-4 text-start">{mgr.headers.status}</th>
+                  <th className="py-3 px-4 text-end">{mgr.headers.actions}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECE8DD]">
                 {filteredLocations.map((loc) => (
                   <tr key={loc.id} className="hover:bg-[#F7F5EF]/60">
                     <td className="py-3 px-4">
-                      <p className="font-bold text-[#123D32]">{loc.name_ar}</p>
+                      <p className="font-bold text-[#123D32]">
+                        {getLocalizedLocationName(loc, locale)}
+                      </p>
                       <p className="text-[11px] text-[#58655E]" dir="ltr">
                         {loc.name_fr || loc.slug}
+                        {loc.name_en ? ` · ${loc.name_en}` : ''}
                         {loc.code ? ` · ${loc.code}` : ''}
                       </p>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span className="rounded-md bg-[#F7F5EF] border border-[#E2DDD0] px-2.5 py-1 text-[11px] font-semibold text-[#123D32]">
-                        {LEVEL_LABELS[loc.location_type]}
+                        {levelLabels[loc.location_type]}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-xs text-[#58655E]">
@@ -529,15 +551,15 @@ export function AdminLocationsManager({
                     <td className="py-3 px-4 whitespace-nowrap">
                       {loc.is_archived ? (
                         <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
-                          مؤرشف
+                          {mgr.statusArchived}
                         </span>
                       ) : loc.is_active ? (
                         <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                          نشط
+                          {mgr.statusActive}
                         </span>
                       ) : (
                         <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                          مخفي
+                          {mgr.statusHidden}
                         </span>
                       )}
                     </td>
@@ -546,8 +568,8 @@ export function AdminLocationsManager({
                         <button
                           type="button"
                           onClick={() => openEditModal(loc)}
-                          title="تعديل"
-                          aria-label={`تعديل ${loc.name_ar}`}
+                          title={t.common.edit}
+                          aria-label={`${t.common.edit} ${getLocalizedLocationName(loc, locale)}`}
                           className="rounded-lg border border-[#E2DDD0] p-1.5 text-[#123D32] hover:bg-[#F7F5EF]"
                         >
                           <Pencil className="size-3.5" />
@@ -559,11 +581,11 @@ export function AdminLocationsManager({
                               is_active: !loc.is_active,
                             })
                           }
-                          title={loc.is_active ? 'إخفاء مؤقت' : 'تفعيل'}
+                          title={loc.is_active ? mgr.hideTooltip : mgr.showTooltip}
                           aria-label={
                             loc.is_active
-                              ? `إخفاء ${loc.name_ar}`
-                              : `تفعيل ${loc.name_ar}`
+                              ? `${mgr.hideTooltip} ${getLocalizedLocationName(loc, locale)}`
+                              : `${mgr.showTooltip} ${getLocalizedLocationName(loc, locale)}`
                           }
                           className="rounded-lg border border-[#E2DDD0] p-1.5 text-[#123D32] hover:bg-[#F7F5EF]"
                         >
@@ -581,11 +603,11 @@ export function AdminLocationsManager({
                               is_active: loc.is_archived ? true : false,
                             })
                           }
-                          title={loc.is_archived ? 'استعادة' : 'أرشفة'}
+                          title={loc.is_archived ? mgr.restoreTooltip : mgr.archiveTooltip}
                           aria-label={
                             loc.is_archived
-                              ? `استعادة ${loc.name_ar}`
-                              : `أرشفة ${loc.name_ar}`
+                              ? `${mgr.restoreTooltip} ${getLocalizedLocationName(loc, locale)}`
+                              : `${mgr.archiveTooltip} ${getLocalizedLocationName(loc, locale)}`
                           }
                           className="rounded-lg border border-[#E2DDD0] p-1.5 text-[#58655E] hover:bg-[#F7F5EF]"
                         >
@@ -598,8 +620,8 @@ export function AdminLocationsManager({
                         <button
                           type="button"
                           onClick={() => setDeleteCandidate(loc)}
-                          title="حذف"
-                          aria-label={`حذف ${loc.name_ar}`}
+                          title={t.common.delete}
+                          aria-label={`${t.common.delete} ${getLocalizedLocationName(loc, locale)}`}
                           className="rounded-lg border border-[#E2DDD0] p-1.5 text-red-700 hover:bg-red-50"
                         >
                           <Trash2 className="size-3.5" />
@@ -627,12 +649,12 @@ export function AdminLocationsManager({
                 id="location-modal-title"
                 className="text-lg font-bold text-[#123D32]"
               >
-                {form.id ? 'تعديل موقع جغرافي' : 'إضافة موقع جغرافي جديد'}
+                {form.id ? mgr.modalEdit : mgr.modalCreate}
               </h3>
               <button
                 type="button"
                 onClick={() => setFormOpen(false)}
-                aria-label="إغلاق"
+                aria-label={t.common.close}
                 className="rounded-lg p-1.5 text-[#58655E] hover:text-[#202923]"
               >
                 <X className="size-5" />
@@ -642,7 +664,7 @@ export function AdminLocationsManager({
             <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>المستوى الجغرافي *</span>
+                  <span>{mgr.fieldLevel}</span>
                   <select
                     value={form.location_type}
                     onChange={(e) =>
@@ -654,16 +676,16 @@ export function AdminLocationsManager({
                     }
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-2.5 text-sm text-[#202923]"
                   >
-                    <option value="region">جهة</option>
-                    <option value="province_prefecture">إقليم / عمالة</option>
-                    <option value="city_commune">مدينة / جماعة</option>
-                    <option value="neighborhood">حي / منطقة</option>
+                    <option value="region">{levelLabels.region}</option>
+                    <option value="province_prefecture">{levelLabels.province_prefecture}</option>
+                    <option value="city_commune">{levelLabels.city_commune}</option>
+                    <option value="neighborhood">{levelLabels.neighborhood}</option>
                   </select>
                 </label>
 
                 {form.location_type !== 'region' && (
                   <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                    <span>يتبع لـ (الموقع الأب) *</span>
+                    <span>{mgr.fieldParent}</span>
                     <select
                       required
                       value={form.parent_id}
@@ -672,10 +694,10 @@ export function AdminLocationsManager({
                       }
                       className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-2.5 text-sm text-[#202923]"
                     >
-                      <option value="">اختر الموقع الأب...</option>
+                      <option value="">{mgr.chooseParent}</option>
                       {parentOptions.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name_ar} ({LEVEL_LABELS[p.location_type]})
+                          {getLocalizedLocationName(p, locale)} ({levelLabels[p.location_type]})
                         </option>
                       ))}
                     </select>
@@ -683,7 +705,7 @@ export function AdminLocationsManager({
                 )}
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>الاسم بالعربية *</span>
+                  <span>{mgr.fieldNameAr}</span>
                   <input
                     type="text"
                     required
@@ -691,13 +713,13 @@ export function AdminLocationsManager({
                     onChange={(e) =>
                       setForm({ ...form, name_ar: e.target.value })
                     }
-                    placeholder="مثال: مراكش"
+                    placeholder="مراكش"
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-[#202923]"
                   />
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>الاسم بالفرنسية (اختياري)</span>
+                  <span>{mgr.fieldNameFr}</span>
                   <input
                     type="text"
                     dir="ltr"
@@ -706,36 +728,50 @@ export function AdminLocationsManager({
                       setForm({ ...form, name_fr: e.target.value })
                     }
                     placeholder="Marrakech"
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-start text-[#202923]"
                   />
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>المعرّف النصي Slug (يولّد تلقائياً عند تركه فارغاً)</span>
+                  <span>{mgr.fieldNameEn}</span>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={form.name_en}
+                    onChange={(e) =>
+                      setForm({ ...form, name_en: e.target.value })
+                    }
+                    placeholder="Marrakech"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-start text-[#202923]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>{mgr.fieldSlug}</span>
                   <input
                     type="text"
                     dir="ltr"
                     value={form.slug}
                     onChange={(e) => setForm({ ...form, slug: e.target.value })}
                     placeholder="marrakech"
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-start text-[#202923]"
                   />
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>الرمز (Code - اختياري)</span>
+                  <span>{mgr.fieldCode}</span>
                   <input
                     type="text"
                     dir="ltr"
                     value={form.code}
                     onChange={(e) => setForm({ ...form, code: e.target.value })}
                     placeholder="CITY-MARRAKECH"
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-start text-[#202923]"
                   />
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>خط العرض (Latitude - اختياري)</span>
+                  <span>{mgr.fieldLat}</span>
                   <input
                     type="text"
                     dir="ltr"
@@ -744,12 +780,12 @@ export function AdminLocationsManager({
                       setForm({ ...form, latitude: e.target.value })
                     }
                     placeholder="31.6295"
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-start text-[#202923]"
                   />
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>خط الطول (Longitude - اختياري)</span>
+                  <span>{mgr.fieldLng}</span>
                   <input
                     type="text"
                     dir="ltr"
@@ -758,12 +794,12 @@ export function AdminLocationsManager({
                       setForm({ ...form, longitude: e.target.value })
                     }
                     placeholder="-7.9811"
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-start text-[#202923]"
                   />
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>ترتيب العرض</span>
+                  <span>{mgr.fieldOrder}</span>
                   <input
                     type="number"
                     min={0}
@@ -785,7 +821,7 @@ export function AdminLocationsManager({
                         setForm({ ...form, is_active: e.target.checked })
                       }
                     />
-                    <span>نشط في الواجهة</span>
+                    <span>{mgr.activeInUi}</span>
                   </label>
 
                   <label className="inline-flex items-center gap-2">
@@ -796,7 +832,7 @@ export function AdminLocationsManager({
                         setForm({ ...form, is_archived: e.target.checked })
                       }
                     />
-                    <span>مؤرشف</span>
+                    <span>{mgr.archived}</span>
                   </label>
                 </div>
               </div>
@@ -816,14 +852,14 @@ export function AdminLocationsManager({
                   onClick={() => setFormOpen(false)}
                   className="rounded-xl border border-[#E2DDD0] px-4 py-2 text-xs font-medium text-[#58655E]"
                 >
-                  إلغاء
+                  {t.common.cancel}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
                   className="rounded-xl bg-[#123D32] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60"
                 >
-                  {saving ? 'جاري الحفظ...' : 'حفظ الموقع'}
+                  {saving ? t.common.saving : mgr.saveLocation}
                 </button>
               </div>
             </form>
@@ -843,14 +879,14 @@ export function AdminLocationsManager({
               id="delete-location-title"
               className="text-base font-bold text-[#123D32]"
             >
-              تأكيد حذف الموقع الجغرافي
+              {mgr.deleteTitle}
             </h3>
             <p className="text-xs leading-6 text-[#58655E]">
-              هل أنت متأكد من حذف{' '}
+              {mgr.deleteBodyPrefix}{' '}
               <strong className="text-[#202923]">
-                {deleteCandidate.name_ar}
+                {getLocalizedLocationName(deleteCandidate, locale)}
               </strong>
-              ؟ إذا كان الموقع مرتبطاً بعقارات أو مواقع فرعية، سيُمنع الحذف حفاظاً على سلامة البيانات ويمكنك أرشفته بدلاً من ذلك.
+              {mgr.deleteBodySuffix}
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -859,7 +895,7 @@ export function AdminLocationsManager({
                 onClick={() => setDeleteCandidate(null)}
                 className="rounded-xl border border-[#E2DDD0] px-4 py-2 text-xs font-medium text-[#58655E]"
               >
-                إلغاء
+                {t.common.cancel}
               </button>
               <button
                 type="button"
@@ -867,7 +903,7 @@ export function AdminLocationsManager({
                 onClick={() => void confirmDelete()}
                 className="rounded-xl bg-red-700 px-5 py-2 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
               >
-                {deleting ? 'جاري الحذف...' : 'حذف نهائياً'}
+                {deleting ? t.common.deleting : mgr.deleteConfirm}
               </button>
             </div>
           </div>

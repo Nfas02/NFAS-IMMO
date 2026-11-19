@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
 import { getAuthenticatedAdmin } from '@/lib/auth'
 import {
   CatalogReferenceError,
@@ -8,14 +9,16 @@ import {
   getAdminCatalog,
   updateLocationAdmin,
 } from '@/lib/catalog-repository'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import { verifySameOrigin } from '@/lib/security'
 import { DatabaseConfigurationError } from '@/lib/supabase-server'
 import { sanitizeText, validateLocationInput } from '@/lib/validation'
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
@@ -29,36 +32,35 @@ export async function GET() {
       return NextResponse.json({ error: error.message }, { status: 503 })
     }
     console.error('GET /api/admin/locations failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر تحميل قائمة المواقع الجغرافية.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.locationLoadFailed }, { status: 500 })
   }
 }
 
 export async function POST(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
     const body = (await request.json()) as Record<string, unknown>
-    const validated = validateLocationInput(body, false)
+    const validated = validateLocationInput(body, false, locale)
     if (validated.error || !validated.data) {
       return NextResponse.json(
-        { error: validated.error || 'بيانات الموقع غير صالحة.' },
+        { error: validated.error || msg.invalidPayload },
         { status: 400 },
       )
     }
 
-    const location = await createLocationAdmin(validated.data)
+    const location = await createLocationAdmin(validated.data, locale)
     return NextResponse.json(
-      { location, message: 'تمت إضافة الموقع الجغرافي بنجاح.' },
+      { location, message: msg.locationAdded },
       { status: 201 },
     )
   } catch (error) {
@@ -69,46 +71,48 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 503 })
     }
     console.error('POST /api/admin/locations failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر إضافة الموقع الجغرافي.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.locationAddFailed }, { status: 500 })
   }
 }
 
 export async function PATCH(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
     const body = (await request.json()) as Record<string, unknown>
     const id = sanitizeText(body.id, 100)
     if (!id) {
-      return NextResponse.json({ error: 'معرف الموقع مطلوب.' }, { status: 400 })
-    }
-
-    const validated = validateLocationInput(body, true)
-    if (validated.error || !validated.data) {
       return NextResponse.json(
-        { error: validated.error || 'بيانات التحديث غير صالحة.' },
+        { error: msg.locationIdRequired },
         { status: 400 },
       )
     }
 
-    const location = await updateLocationAdmin(id, validated.data)
+    const validated = validateLocationInput(body, true, locale)
+    if (validated.error || !validated.data) {
+      return NextResponse.json(
+        { error: validated.error || msg.invalidPayload },
+        { status: 400 },
+      )
+    }
+
+    const location = await updateLocationAdmin(id, validated.data, locale)
     if (!location) {
-      return NextResponse.json({ error: 'الموقع غير موجود.' }, { status: 404 })
+      return NextResponse.json({ error: msg.locationNotFound }, { status: 404 })
     }
 
     return NextResponse.json({
       location,
-      message: 'تم تحديث الموقع الجغرافي بنجاح.',
+      message: msg.locationUpdated,
     })
   } catch (error) {
     if (error instanceof CatalogValidationError) {
@@ -119,20 +123,22 @@ export async function PATCH(request: NextRequest) {
     }
     console.error('PATCH /api/admin/locations failed:', error)
     return NextResponse.json(
-      { error: 'تعذر تحديث الموقع الجغرافي.' },
+      { error: msg.locationUpdateFailed },
       { status: 500 },
     )
   }
 }
 
 export async function DELETE(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
@@ -145,17 +151,20 @@ export async function DELETE(request: NextRequest) {
       id = sanitizeText(body.id, 100)
     }
     if (!id) {
-      return NextResponse.json({ error: 'معرف الموقع مطلوب.' }, { status: 400 })
+      return NextResponse.json(
+        { error: msg.locationIdRequired },
+        { status: 400 },
+      )
     }
 
-    const deleted = await deleteLocationAdmin(id)
+    const deleted = await deleteLocationAdmin(id, locale)
     if (!deleted) {
-      return NextResponse.json({ error: 'الموقع غير موجود.' }, { status: 404 })
+      return NextResponse.json({ error: msg.locationNotFound }, { status: 404 })
     }
 
     return NextResponse.json({
       deleted: true,
-      message: 'تم حذف الموقع الجغرافي بنجاح.',
+      message: msg.locationDeleted,
     })
   } catch (error) {
     if (error instanceof CatalogReferenceError) {
@@ -166,7 +175,7 @@ export async function DELETE(request: NextRequest) {
     }
     console.error('DELETE /api/admin/locations failed:', error)
     return NextResponse.json(
-      { error: 'تعذر حذف الموقع الجغرافي.' },
+      { error: msg.locationDeleteFailed },
       { status: 500 },
     )
   }

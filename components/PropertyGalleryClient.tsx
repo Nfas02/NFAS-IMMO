@@ -10,6 +10,7 @@ import {
   Scale,
   Share2,
 } from 'lucide-react'
+import { getLocalizedProperty } from '@/lib/i18n-content'
 import {
   buildPropertyWhatsappMessage,
   buildWhatsappUrl,
@@ -24,7 +25,9 @@ export function PropertyGalleryClient({
   images: string[]
   title: string
 }) {
-  const safeImages = images.length > 0 ? images : ['/images/villa-benslimane.jpg']
+  const { t } = usePlatform()
+  const safeImages =
+    images.length > 0 ? images : ['/images/villa-benslimane.jpg']
   const [index, setIndex] = useState(0)
 
   const prev = () =>
@@ -36,7 +39,7 @@ export function PropertyGalleryClient({
       <div className="relative aspect-[16/10] w-full overflow-hidden rounded-2xl border border-[#E2DDD0] bg-[#ECE8DD]">
         <Image
           src={safeImages[index]}
-          alt={`${title} — صورة ${index + 1}`}
+          alt={`${title} — ${t.propertyDetail.imageWord} ${index + 1}`}
           fill
           priority
           sizes="(max-width: 1024px) 100vw, 65vw"
@@ -49,20 +52,20 @@ export function PropertyGalleryClient({
             <button
               type="button"
               onClick={prev}
-              aria-label="الصورة السابقة"
-              className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex size-10 items-center justify-center rounded-full bg-[#0C2D26]/80 text-white hover:bg-[#0C2D26] transition-colors"
+              aria-label={t.propertyDetail.prevImageAria}
+              className="absolute start-3 top-1/2 -translate-y-1/2 inline-flex size-10 items-center justify-center rounded-full bg-[#0C2D26]/80 text-white hover:bg-[#0C2D26] transition-colors"
             >
-              <ChevronRight className="size-5" />
+              <ChevronRight className="size-5 ltr:rotate-180" />
             </button>
             <button
               type="button"
               onClick={next}
-              aria-label="الصورة التالية"
-              className="absolute left-3 top-1/2 -translate-y-1/2 inline-flex size-10 items-center justify-center rounded-full bg-[#0C2D26]/80 text-white hover:bg-[#0C2D26] transition-colors"
+              aria-label={t.propertyDetail.nextImageAria}
+              className="absolute end-3 top-1/2 -translate-y-1/2 inline-flex size-10 items-center justify-center rounded-full bg-[#0C2D26]/80 text-white hover:bg-[#0C2D26] transition-colors"
             >
-              <ChevronLeft className="size-5" />
+              <ChevronLeft className="size-5 ltr:rotate-180" />
             </button>
-            <div className="absolute bottom-3 left-3 rounded-lg bg-[#0C2D26]/80 px-3 py-1 text-xs font-medium tabular-nums text-white">
+            <div className="absolute bottom-3 end-3 rounded-lg bg-[#0C2D26]/80 px-3 py-1 text-xs font-medium tabular-nums text-white">
               {index + 1} / {safeImages.length}
             </div>
           </>
@@ -76,7 +79,7 @@ export function PropertyGalleryClient({
               key={`${src}-${i}`}
               type="button"
               onClick={() => setIndex(i)}
-              aria-label={`عرض الصورة ${i + 1}`}
+              aria-label={`${t.propertyDetail.showImageAria} ${i + 1}`}
               className={`relative h-18 w-24 shrink-0 overflow-hidden rounded-xl border-2 transition-all ${
                 i === index
                   ? 'border-[#C6A052]'
@@ -85,7 +88,7 @@ export function PropertyGalleryClient({
             >
               <Image
                 src={src}
-                alt={`${title} مصغرة ${i + 1}`}
+                alt={`${title} ${t.propertyDetail.thumbWord} ${i + 1}`}
                 fill
                 sizes="96px"
                 referrerPolicy="no-referrer"
@@ -101,6 +104,9 @@ export function PropertyGalleryClient({
 
 export function PropertyDetailActions({ property }: { property: Property }) {
   const {
+    locale,
+    t,
+    catalog,
     settings,
     favoriteIds,
     pendingFavoriteIds,
@@ -110,6 +116,7 @@ export function PropertyDetailActions({ property }: { property: Property }) {
     showToast,
   } = usePlatform()
 
+  const localized = getLocalizedProperty(property, locale, catalog)
   const isFav = favoriteIds.includes(property.id)
   const isFavPending = pendingFavoriteIds.includes(property.id)
   const isCompared = compareIds.includes(property.id)
@@ -122,12 +129,13 @@ export function PropertyDetailActions({ property }: { property: Property }) {
   const whatsappHref = buildWhatsappUrl(
     settings.whatsapp || settings.phone,
     buildPropertyWhatsappMessage({
-      title: property.title,
-      city: property.city,
-      neighborhood: property.neighborhood,
+      title: localized.title,
+      city: localized.city,
+      neighborhood: localized.neighborhood,
       price: property.price,
       transactionType: property.transaction_type,
       url: currentUrl,
+      locale,
     }),
   )
 
@@ -136,8 +144,8 @@ export function PropertyDetailActions({ property }: { property: Property }) {
     if (navigator.share) {
       try {
         await navigator.share({
-          title: property.title,
-          text: `${property.title} — ${property.city}`,
+          title: localized.title,
+          text: `${localized.title} — ${localized.city}`,
           url: shareUrl,
         })
         return
@@ -147,9 +155,9 @@ export function PropertyDetailActions({ property }: { property: Property }) {
     }
     try {
       await navigator.clipboard.writeText(shareUrl)
-      showToast('تم نسخ رابط العقار للمشاركة')
+      showToast(t.propertyDetail.shareCopied)
     } catch {
-      showToast('تعذر نسخ الرابط')
+      showToast(t.propertyDetail.shareFailed)
     }
   }
 
@@ -162,7 +170,7 @@ export function PropertyDetailActions({ property }: { property: Property }) {
         className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#123D32] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#0C2D26] transition-colors"
       >
         <MessageCircle className="size-4 text-[#C6A052]" />
-        <span>استفسار مباشر عبر واتساب</span>
+        <span>{t.propertyDetail.whatsappCta}</span>
       </a>
 
       <div className="grid grid-cols-3 gap-2">
@@ -177,8 +185,10 @@ export function PropertyDetailActions({ property }: { property: Property }) {
               : 'bg-[#F7F5EF] border-[#E2DDD0] text-[#202923] hover:bg-[#ECE8DD]'
           }`}
         >
-          <Heart className={`size-3.5 ${isFav ? 'fill-current text-[#C6A052]' : ''}`} />
-          <span>{isFav ? 'محفوظ' : 'مفضلة'}</span>
+          <Heart
+            className={`size-3.5 ${isFav ? 'fill-current text-[#C6A052]' : ''}`}
+          />
+          <span>{isFav ? t.propertyDetail.saved : t.propertyDetail.favorite}</span>
         </button>
 
         <button
@@ -191,7 +201,7 @@ export function PropertyDetailActions({ property }: { property: Property }) {
           }`}
         >
           <Scale className="size-3.5" />
-          <span>مقارنة</span>
+          <span>{t.propertyDetail.compare}</span>
         </button>
 
         <button
@@ -200,7 +210,7 @@ export function PropertyDetailActions({ property }: { property: Property }) {
           className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-2.5 text-xs font-semibold text-[#202923] hover:bg-[#ECE8DD] transition-colors"
         >
           <Share2 className="size-3.5" />
-          <span>مشاركة</span>
+          <span>{t.propertyDetail.share}</span>
         </button>
       </div>
     </div>

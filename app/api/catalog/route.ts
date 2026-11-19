@@ -1,8 +1,11 @@
-import { NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
 import { getPublicCatalog } from '@/lib/catalog-repository'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import { DatabaseConfigurationError } from '@/lib/supabase-server'
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   try {
     const catalog = await getPublicCatalog()
     return NextResponse.json(catalog, {
@@ -19,7 +22,7 @@ export async function GET() {
     }
     console.error('GET /api/catalog failed:', error)
     return NextResponse.json(
-      { error: 'تعذر تحميل بيانات المواقع والتصنيفات حالياً.' },
+      { error: msg.catalogLoadFailed },
       { status: 500, headers: { 'Cache-Control': 'no-store' } },
     )
   }

@@ -1,6 +1,9 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
 import { getAuthenticatedAdmin } from '@/lib/auth'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import {
+  PropertyLocationConflictError,
   createPropertyAdmin,
   getAdminDashboardStats,
   listAllPropertiesAdmin,
@@ -9,10 +12,11 @@ import { verifySameOrigin } from '@/lib/security'
 import { DatabaseConfigurationError } from '@/lib/supabase-server'
 import { validatePropertyPayload } from '@/lib/validation'
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
@@ -26,48 +30,53 @@ export async function GET() {
       return NextResponse.json({ error: error.message }, { status: 503 })
     }
     console.error('GET /api/admin/properties failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر تحميل عقارات الإدارة.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.propertyLoadFailed }, { status: 500 })
   }
 }
 
 export async function POST(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
     const body = (await request.json()) as Record<string, unknown>
-    const validated = validatePropertyPayload(body, false)
+    const validated = validatePropertyPayload(body, false, locale)
     if (validated.error || !validated.data) {
       return NextResponse.json(
-        { error: validated.error || 'بيانات العقار غير صالحة.' },
+        { error: validated.error || msg.invalidPayload },
         { status: 400 },
       )
     }
 
-    const property = await createPropertyAdmin({
-      ...validated.data,
-      publisher_role: admin.role === 'super_admin' ? 'super_admin' : 'admin',
-    })
+    const property = await createPropertyAdmin(
+      {
+        ...validated.data,
+        publisher_role: admin.role === 'super_admin' ? 'super_admin' : 'admin',
+      },
+      locale,
+    )
     return NextResponse.json(
-      { property, message: 'تمت إضافة العقار بنجاح.' },
+      { property, message: msg.propertyCreated },
       { status: 201 },
     )
   } catch (error) {
+    if (error instanceof PropertyLocationConflictError) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
     if (error instanceof DatabaseConfigurationError) {
       return NextResponse.json({ error: error.message }, { status: 503 })
     }
     console.error('POST /api/admin/properties failed:', error)
     return NextResponse.json(
-      { error: 'تعذر إنشاء العقار.' },
+      { error: msg.propertyCreateFailed },
       { status: 500 },
     )
   }

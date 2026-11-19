@@ -31,6 +31,7 @@ export function isValidCoordinatePair(
 export function parseCoordinatePairInput(
   latRaw: string,
   lngRaw: string,
+  locale: 'ar' | 'fr' | 'en' = 'ar',
 ): {
   error?: string
   latitude: number | null
@@ -45,7 +46,12 @@ export function parseCoordinatePairInput(
 
   if ((latTrim && !lngTrim) || (!latTrim && lngTrim)) {
     return {
-      error: 'يرجى إدخال كل من خط العرض وخط الطول معاً، أو تركهما فارغين.',
+      error:
+        locale === 'fr'
+          ? 'Veuillez saisir la latitude et la longitude ensemble, ou laisser les deux champs vides.'
+          : locale === 'en'
+            ? 'Please enter both latitude and longitude together, or leave both blank.'
+            : 'يرجى إدخال كل من خط العرض وخط الطول معاً، أو تركهما فارغين.',
       latitude: null,
       longitude: null,
     }
@@ -56,7 +62,12 @@ export function parseCoordinatePairInput(
 
   if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
     return {
-      error: 'خط العرض يجب أن يكون رقماً صالحاً بين -90 و 90.',
+      error:
+        locale === 'fr'
+          ? 'La latitude doit être un nombre valide entre -90 et 90.'
+          : locale === 'en'
+            ? 'Latitude must be a valid number between -90 and 90.'
+            : 'خط العرض يجب أن يكون رقماً صالحاً بين -90 و 90.',
       latitude: null,
       longitude: null,
     }
@@ -64,7 +75,12 @@ export function parseCoordinatePairInput(
 
   if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
     return {
-      error: 'خط الطول يجب أن يكون رقماً صالحاً بين -180 و 180.',
+      error:
+        locale === 'fr'
+          ? 'La longitude doit être un nombre valide entre -180 et 180.'
+          : locale === 'en'
+            ? 'Longitude must be a valid number between -180 and 180.'
+            : 'خط الطول يجب أن يكون رقماً صالحاً بين -180 و 180.',
       latitude: null,
       longitude: null,
     }
@@ -72,7 +88,12 @@ export function parseCoordinatePairInput(
 
   if (latitude === 0 && longitude === 0) {
     return {
-      error: 'الإحداثيات (0, 0) غير صالحة لموقع عقار.',
+      error:
+        locale === 'fr'
+          ? 'Les coordonnées (0, 0) sont invalides pour un bien immobilier.'
+          : locale === 'en'
+            ? 'Coordinates (0, 0) are invalid for a property location.'
+            : 'الإحداثيات (0, 0) غير صالحة لموقع عقار.',
       latitude: null,
       longitude: null,
     }

@@ -158,6 +158,16 @@
   color: #C6A052;
 }
 
+[dir='ltr'] .nfas-leaflet-popup .leaflet-popup-content {
+  direction: ltr;
+  text-align: left;
+}
+
+[dir='ltr'] .nfas-leaflet-popup a.leaflet-popup-close-button {
+  left: auto;
+  right: 8px;
+}
+
 .nfas-cluster-badge {
   display: flex;
   align-items: center;

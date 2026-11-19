@@ -1,4 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
+import { localizePath } from '@/lib/i18n'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import {
   checkRateLimitAsync,
   getClientIp,
@@ -12,8 +15,11 @@ import {
 import { isRequiredEmailValid, sanitizeText } from '@/lib/validation'
 
 export async function POST(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
+
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const ip = getClientIp(request)
@@ -24,21 +30,13 @@ export async function POST(request: NextRequest) {
   )
   if (!rate.allowed) {
     return NextResponse.json(
-      {
-        error: `تم تسجيل محاولات متكررة لاستعادة كلمة المرور. يرجى الانتظار ${rate.retryAfterSeconds} ثانية.`,
-      },
+      { error: msg.authForgotRateLimit(rate.retryAfterSeconds) },
       { status: 429 },
     )
   }
 
   if (!getSupabaseEnv().configured) {
-    return NextResponse.json(
-      {
-        error:
-          'خدمة استعادة كلمة المرور تتطلب ربط Supabase Auth أولاً (الوضع الحالي: local-demo).',
-      },
-      { status: 503 },
-    )
+    return NextResponse.json({ error: msg.authNotConfigured }, { status: 503 })
   }
 
   try {
@@ -46,36 +44,26 @@ export async function POST(request: NextRequest) {
     const email = sanitizeText(body.email, 160).toLowerCase()
 
     if (!isRequiredEmailValid(email)) {
-      return NextResponse.json(
-        { error: 'يرجى إدخال بريد إلكتروني صحيح.' },
-        { status: 400 },
-      )
+      return NextResponse.json({ error: msg.authEmailInvalid }, { status: 400 })
     }
 
     const supabase = await createSupabaseServerClient()
     if (!supabase) {
-      return NextResponse.json(
-        { error: 'تعذر تهيئة خدمة المصادقة حالياً.' },
-        { status: 503 },
-      )
+      return NextResponse.json({ error: msg.authUnavailable }, { status: 503 })
     }
 
     const origin = resolveRequestOrigin(request)
+    const nextReset = localizePath('/auth/reset-password', locale)
     await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${origin}/auth/callback?next=/auth/reset-password`,
+      redirectTo: `${origin}/auth/callback?next=${encodeURIComponent(nextReset)}`,
     })
 
-    // Return uniform response regardless of whether email exists (prevents account enumeration)
     return NextResponse.json({
       sent: true,
-      message:
-        'إذا كان هذا البريد الإلكتروني مرتبطاً بحساب لدينا، فقد أرسلنا رابط إعادة تعيين كلمة المرور إليه.',
+      message: msg.authForgotSent,
     })
   } catch (error) {
     console.error('POST /api/auth/forgot-password failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر معالجة طلب استعادة كلمة المرور حالياً.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.authForgotError }, { status: 500 })
   }
 }

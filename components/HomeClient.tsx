@@ -16,6 +16,11 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react'
+import {
+  getLocalizedSiteSettings,
+  getLocalizedTestimonial,
+} from '@/lib/i18n-content'
+import { localizePath } from '@/lib/i18n'
 import { buildWhatsappUrl } from '@/lib/morocco'
 import type {
   InquiryType,
@@ -27,6 +32,7 @@ import type {
 import { Footer } from './Footer'
 import { InquiryForm } from './InquiryForm'
 import { Navbar } from './Navbar'
+import { usePlatform } from './PlatformProvider'
 import { PropertyCard } from './PropertyCard'
 import { PropertyMapSection } from './PropertyMapSection'
 import {
@@ -42,43 +48,7 @@ interface HomeClientProps {
   testimonials: Testimonial[]
 }
 
-const VALUE_PROPS = [
-  {
-    number: '01',
-    title: 'الخبرة المحلية',
-    description:
-      'معرفة دقيقة بأحياء بنسليمان، المنصورية، بوزنيقة، والمناطق الساحلية المحيطة لتقييم العقارات بواقعية.',
-    icon: Compass,
-  },
-  {
-    number: '02',
-    title: 'المصداقية والشفافية',
-    description:
-      'نعرض المعطيات الأساسية لكل عقار بوضوح تام دون مبالغة أو التزامات غامضة.',
-    icon: ShieldCheck,
-  },
-  {
-    number: '03',
-    title: 'مواكبة شخصية',
-    description:
-      'متابعة فردية تراعي ميزانيتك، أولوياتك السكنية أو الاستثمارية، وجدول زياراتك.',
-    icon: UserCheck,
-  },
-  {
-    number: '04',
-    title: 'معلومات واضحة',
-    description:
-      'تفاصيل منظمة حول المساحة، الوضعية، المرافق القريبة، وشروط البيع أو الكراء.',
-    icon: FileCheck2,
-  },
-  {
-    number: '05',
-    title: 'مساعدة في كل مراحل الشراء والكراء',
-    description:
-      'مرافقة عملية من البحث والمعاينة الأولية إلى التنسيق مع الموثقين وإتمام التعاقد.',
-    icon: Handshake,
-  },
-]
+const VALUE_ICONS = [Compass, ShieldCheck, UserCheck, FileCheck2, Handshake]
 
 export function HomeClient({
   featuredProperties,
@@ -87,15 +57,23 @@ export function HomeClient({
   testimonials,
 }: HomeClientProps) {
   const router = useRouter()
+  const { locale, t } = usePlatform()
   const [filters, setFilters] = useState<FilterValues>(EMPTY_FILTER_VALUES)
   const [contactKey, setContactKey] = useState(0)
   const [contactDefaultType, setContactDefaultType] =
     useState<InquiryType>('general')
 
-  const whatsappHref = buildWhatsappUrl(
-    settings.whatsapp || settings.phone,
-    'السلام عليكم، أرغب في التواصل مع NFAS IMMO للاستفسار عن العقارات.',
+  const localizedSettings = getLocalizedSiteSettings(settings, locale)
+  const localizedTestimonials = testimonials.map((item) =>
+    getLocalizedTestimonial(item, locale),
   )
+
+  const whatsappHref = buildWhatsappUrl(
+    localizedSettings.whatsapp || localizedSettings.phone,
+    t.overlays.whatsappGreeting,
+  )
+
+  const propertiesPath = localizePath('/properties', locale)
 
   function handleSearchSubmit(next: FilterValues) {
     const params = new URLSearchParams()
@@ -105,7 +83,7 @@ export function HomeClient({
       }
     })
     const qs = params.toString()
-    router.push(qs ? `/properties?${qs}` : '/properties')
+    router.push(qs ? `${propertiesPath}?${qs}` : propertiesPath)
   }
 
   function jumpToOwnerForm(type: InquiryType) {
@@ -128,7 +106,7 @@ export function HomeClient({
           <div className="absolute inset-0">
             <Image
               src="/images/hero-villa.jpg"
-              alt="فيلا معاصرة في المغرب"
+              alt={t.hero.imageAlt}
               fill
               priority
               sizes="100vw"
@@ -137,36 +115,35 @@ export function HomeClient({
             />
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-l from-[#0C2D26]/95 via-[#0C2D26]/75 to-[#0C2D26]/35"
+              className="absolute inset-0 rtl:bg-gradient-to-l ltr:bg-gradient-to-r from-[#0C2D26]/95 via-[#0C2D26]/75 to-[#0C2D26]/35"
             />
           </div>
 
           <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 pt-20 pb-16 lg:pt-28 lg:pb-24">
             <div className="max-w-2xl space-y-6">
               <p className="text-sm font-semibold text-[#C6A052]">
-                بنسليمان · المنصورية · بوزنيقة · الدار البيضاء
+                {t.hero.regionsLine}
               </p>
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold leading-[1.2] text-balance">
-                {settings.hero_title || 'نجد لك المكان المناسب بثقة ووضوح'}
+                {localizedSettings.hero_title || t.hero.defaultTitle}
               </h1>
               <p className="text-base sm:text-lg leading-8 text-white/85 max-w-xl">
-                {settings.hero_subtitle ||
-                  'نواكب الباحثين عن السكن والاستثمار وملاك العقارات في المغرب لاختيار عقارات مختارة للبيع والكراء.'}
+                {localizedSettings.hero_subtitle || t.hero.defaultSubtitle}
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 <Link
-                  href="/properties"
+                  href={propertiesPath}
                   className="inline-flex items-center gap-2 rounded-xl bg-[#C6A052] px-6 py-3.5 text-sm font-bold text-[#0C2D26] hover:bg-[#d4b064] transition-colors whitespace-nowrap"
                 >
-                  <span>اكتشف عقارك</span>
-                  <ArrowLeft className="size-4" />
+                  <span>{t.hero.discoverCta}</span>
+                  <ArrowLeft className="size-4 ltr:rotate-180" />
                 </Link>
                 <a
                   href="#contact"
                   className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3.5 text-sm font-bold text-white hover:bg-white/20 transition-colors whitespace-nowrap"
                 >
-                  <span>تواصل معنا</span>
+                  <span>{t.hero.contactCta}</span>
                 </a>
               </div>
             </div>
@@ -190,27 +167,29 @@ export function HomeClient({
         >
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
             <div className="space-y-2">
-              <p className="text-xs font-bold text-[#9B7732]">اختيارات مختارة</p>
+              <p className="text-xs font-bold text-[#9B7732]">
+                {t.featured.eyebrow}
+              </p>
               <h2 className="text-3xl sm:text-4xl font-bold text-[#123D32]">
-                عقارات مميزة في المغرب
+                {t.featured.title}
               </h2>
             </div>
             <Link
-              href="/properties"
+              href={propertiesPath}
               className="inline-flex items-center gap-2 text-sm font-bold text-[#123D32] hover:text-[#C6A052] transition-colors whitespace-nowrap"
             >
-              <span>عرض جميع العقارات</span>
-              <ArrowLeft className="size-4" />
+              <span>{t.featured.viewAll}</span>
+              <ArrowLeft className="size-4 ltr:rotate-180" />
             </Link>
           </div>
 
           {featuredProperties.length === 0 ? (
             <div className="rounded-2xl bg-white border border-[#E2DDD0] p-12 text-center space-y-3">
               <p className="text-base font-semibold text-[#202923]">
-                لا توجد عقارات منشورة حالياً.
+                {t.featured.emptyTitle}
               </p>
               <p className="text-sm text-[#58655E]">
-                يمكن للمسؤول إضافة ونشر العقارات من لوحة الإدارة.
+                {t.featured.emptySubtitle}
               </p>
             </div>
           ) : (
@@ -232,7 +211,7 @@ export function HomeClient({
               <div className="lg:col-span-5 relative aspect-[4/3] rounded-2xl overflow-hidden border border-[#E2DDD0] bg-[#ECE8DD]">
                 <Image
                   src="/images/about-interior.jpg"
-                  alt="تصميم داخلي معماري في المغرب"
+                  alt={t.about.imageAlt}
                   fill
                   sizes="(max-width: 1024px) 100vw, 42vw"
                   referrerPolicy="no-referrer"
@@ -242,18 +221,23 @@ export function HomeClient({
 
               <div className="lg:col-span-7 space-y-6">
                 <div className="space-y-3">
-                  <p className="text-xs font-bold text-[#9B7732]">عن الوكالة</p>
+                  <p className="text-xs font-bold text-[#9B7732]">
+                    {t.about.eyebrow}
+                  </p>
                   <h2 className="text-3xl sm:text-4xl font-bold text-[#123D32] text-balance">
-                    رؤية عقارية واضحة تضع مصلحة العميل أولاً
+                    {t.about.title}
                   </h2>
                   <p className="text-base leading-8 text-[#58655E]">
-                    في {settings.agency_name || 'NFAS IMMO'} نركز على تقديم وساطة عقارية مهنية تعتمد على دقة المعطيات، احترام وقت العملاء، وتسهيل التواصل المباشر بين المشترين والمكتريين وملاك العقارات في بنسليمان والمناطق الساحلية.
+                    {t.about.bodyTemplate.replace(
+                      '{agency}',
+                      localizedSettings.agency_name || 'NFAS IMMO',
+                    )}
                   </p>
                 </div>
 
                 <div className="pt-4 border-t border-[#ECE8DD] grid gap-5 sm:grid-cols-2">
-                  {VALUE_PROPS.map((item) => {
-                    const Icon = item.icon
+                  {t.about.valueProps.map((item, idx) => {
+                    const Icon = VALUE_ICONS[idx % VALUE_ICONS.length]
                     return (
                       <div key={item.number} className="flex items-start gap-3.5">
                         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#F7F5EF] border border-[#E2DDD0] text-[#123D32]">
@@ -280,12 +264,14 @@ export function HomeClient({
         <section id="sell" className="bg-[#123D32] text-white py-16">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-8">
             <div className="space-y-2 max-w-2xl">
-              <p className="text-xs font-bold text-[#C6A052]">لأصحاب العقارات</p>
+              <p className="text-xs font-bold text-[#C6A052]">
+                {t.ownerCta.eyebrow}
+              </p>
               <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-balance">
-                هل تملك عقاراً؟ دعنا نساعدك على بيعه أو كرائه
+                {t.ownerCta.title}
               </h2>
               <p className="text-sm sm:text-base text-white/80 leading-7">
-                أرسل لنا مواصفات عقارك وصوره الأولية وسنتولى معاينته، عرضه بصورة احترافية، والتنسيق مع المهتمين الجادين.
+                {t.ownerCta.subtitle}
               </p>
             </div>
 
@@ -295,53 +281,57 @@ export function HomeClient({
                 onClick={() => jumpToOwnerForm('sell')}
                 className="rounded-xl bg-[#C6A052] px-6 py-3.5 text-sm font-bold text-[#0C2D26] hover:bg-[#d4b064] transition-colors whitespace-nowrap"
               >
-                عرض عقار للبيع
+                {t.ownerCta.sellBtn}
               </button>
               <button
                 type="button"
                 onClick={() => jumpToOwnerForm('lease_out')}
                 className="rounded-xl border border-white/25 px-6 py-3.5 text-sm font-bold text-white hover:bg-white/10 transition-colors whitespace-nowrap"
               >
-                عرض عقار للكراء
+                {t.ownerCta.leaseBtn}
               </button>
             </div>
           </div>
         </section>
 
         {/* Testimonials */}
-        {testimonials.length > 0 && (
+        {localizedTestimonials.length > 0 && (
           <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 py-20">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
               <div className="space-y-2">
-                <p className="text-xs font-bold text-[#9B7732]">آراء العملاء</p>
+                <p className="text-xs font-bold text-[#9B7732]">
+                  {t.testimonials.eyebrow}
+                </p>
                 <h2 className="text-3xl font-bold text-[#123D32]">
-                  تجارب التعامل مع المنصة
+                  {t.testimonials.title}
                 </h2>
               </div>
-              {testimonials.some((t) => t.is_placeholder) && (
+              {localizedTestimonials.some((item) => item.is_placeholder) && (
                 <p className="text-xs text-[#58655E]">
-                  نماذج توضيحية قابلة للاستبدال بتقييمات العملاء الفعلية
+                  {t.testimonials.placeholderNote}
                 </p>
               )}
             </div>
 
             <div className="grid gap-6 md:grid-cols-3">
-              {testimonials.map((t) => (
+              {localizedTestimonials.map((item) => (
                 <article
-                  key={t.id}
+                  key={item.id}
                   className="rounded-2xl bg-white border border-[#E2DDD0] p-6 flex flex-col justify-between gap-5"
                 >
                   <p className="text-sm leading-7 text-[#202923]">
-                    &ldquo;{t.quote}&rdquo;
+                    &ldquo;{item.quote}&rdquo;
                   </p>
                   <div className="pt-4 border-t border-[#ECE8DD] flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-sm font-bold text-[#123D32]">{t.name}</p>
-                      <p className="text-xs text-[#58655E]">{t.role}</p>
+                      <p className="text-sm font-bold text-[#123D32]">
+                        {item.name}
+                      </p>
+                      <p className="text-xs text-[#58655E]">{item.role}</p>
                     </div>
-                    {t.is_placeholder && (
+                    {item.is_placeholder && (
                       <span className="text-[11px] text-[#58655E]">
-                        نموذج عرض
+                        {t.testimonials.demoBadge}
                       </span>
                     )}
                   </div>
@@ -359,24 +349,26 @@ export function HomeClient({
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 grid gap-10 lg:grid-cols-12 items-start">
             <div className="lg:col-span-5 space-y-6">
               <div className="space-y-2">
-                <p className="text-xs font-bold text-[#9B7732]">تواصل مباشر</p>
+                <p className="text-xs font-bold text-[#9B7732]">
+                  {t.contact.eyebrow}
+                </p>
                 <h2 className="text-3xl font-bold text-[#123D32]">
-                  تحدث مع مستشارك العقاري
+                  {t.contact.title}
                 </h2>
                 <p className="text-sm leading-7 text-[#58655E]">
-                  سواء كنت تبحث عن عقار للشراء أو الكراء، أو ترغب في عرض عقارك عبر المنصة، أرسل رسالتك وسنرد عليك في أقرب وقت.
+                  {t.contact.subtitle}
                 </p>
               </div>
 
               <div className="rounded-2xl bg-[#F7F5EF] border border-[#E2DDD0] p-6 space-y-4 text-sm">
-                {settings.phone && (
+                {localizedSettings.phone && (
                   <a
-                    href={`tel:${settings.phone.replace(/\s+/g, '')}`}
+                    href={`tel:${localizedSettings.phone.replace(/\s+/g, '')}`}
                     className="flex items-center gap-3 text-[#202923] hover:text-[#123D32]"
                   >
                     <Phone className="size-4 text-[#C6A052] shrink-0" />
                     <span dir="ltr" className="font-medium">
-                      {settings.phone}
+                      {localizedSettings.phone}
                     </span>
                   </a>
                 )}
@@ -392,25 +384,25 @@ export function HomeClient({
                   className="flex items-center gap-3 text-[#202923] hover:text-[#123D32]"
                 >
                   <MessageCircle className="size-4 text-[#C6A052] shrink-0" />
-                  <span className="font-medium">مراسلة مباشرة عبر واتساب</span>
+                  <span className="font-medium">{t.contact.whatsappDirect}</span>
                 </a>
 
-                {settings.email && (
+                {localizedSettings.email && (
                   <a
-                    href={`mailto:${settings.email}`}
+                    href={`mailto:${localizedSettings.email}`}
                     className="flex items-center gap-3 text-[#202923] hover:text-[#123D32]"
                   >
                     <Mail className="size-4 text-[#C6A052] shrink-0" />
                     <span dir="ltr" className="font-medium">
-                      {settings.email}
+                      {localizedSettings.email}
                     </span>
                   </a>
                 )}
 
-                {settings.address && (
+                {localizedSettings.address && (
                   <div className="flex items-start gap-3 text-[#202923]">
                     <MapPin className="size-4 text-[#C6A052] shrink-0 mt-1" />
-                    <span>{settings.address}</span>
+                    <span>{localizedSettings.address}</span>
                   </div>
                 )}
               </div>
@@ -420,8 +412,8 @@ export function HomeClient({
               <InquiryForm
                 key={`${contactDefaultType}-${contactKey}`}
                 defaultType={contactDefaultType}
-                heading="أرسل طلبك أو استفسارك"
-                subtitle="جميع الحقول محمية ومربوطة مباشرة بلوحة متابعة الطلبات."
+                heading={t.contact.formHeading}
+                subtitle={t.contact.formSubtitle}
               />
             </div>
           </div>

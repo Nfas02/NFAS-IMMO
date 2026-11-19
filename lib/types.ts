@@ -98,6 +98,7 @@ export interface LocationNode {
   location_type: LocationType
   name_ar: string
   name_fr: string
+  name_en?: string
   slug: string
   code: string
   country_code: string
@@ -115,6 +116,7 @@ export interface PropertyTypeOption {
   code: string
   name_ar: string
   name_fr: string
+  name_en?: string
   legacy_labels: string[]
   is_active: boolean
   is_archived: boolean
@@ -128,6 +130,7 @@ export interface PropertyUsageOption {
   code: string
   name_ar: string
   name_fr: string
+  name_en?: string
   is_active: boolean
   is_archived: boolean
   sort_order: number
@@ -140,6 +143,7 @@ export interface TransactionTypeOption {
   code: string
   name_ar: string
   name_fr: string
+  name_en?: string
   legacy_code: string
   is_active: boolean
   is_archived: boolean
@@ -194,6 +198,16 @@ export interface PropertyImageRecord {
   sort_order: number
 }
 
+export interface PropertyTranslationFields {
+  title?: string
+  description?: string
+  address?: string
+  features?: string[]
+  amenities?: string[]
+}
+
+export type PropertyTranslations = Partial<Record<'fr' | 'en', PropertyTranslationFields>>
+
 export interface Property {
   id: string
   slug: string
@@ -221,6 +235,7 @@ export interface Property {
   features: string[]
   amenities: string[]
   specifications?: PropertySpecifications
+  translations?: PropertyTranslations
   images: string[]
   latitude: number | null
   longitude: number | null
@@ -328,6 +343,19 @@ export interface Inquiry {
   updated_at: string
 }
 
+export interface SiteSettingsTranslationFields {
+  agency_name?: string
+  address?: string
+  hero_title?: string
+  hero_subtitle?: string
+  seo_title?: string
+  seo_description?: string
+}
+
+export type SiteSettingsTranslations = Partial<
+  Record<'fr' | 'en', SiteSettingsTranslationFields>
+>
+
 export interface SiteSettings {
   id: number
   agency_name: string
@@ -339,7 +367,17 @@ export interface SiteSettings {
   hero_subtitle: string
   seo_title: string
   seo_description: string
+  translations?: SiteSettingsTranslations
   updated_at: string
+}
+
+export interface SuggestedLocation {
+  region_id: string | null
+  province_id: string | null
+  city_id: string | null
+  neighborhood_id: string | null
+  city: string
+  neighborhood: string
 }
 
 export interface Testimonial {

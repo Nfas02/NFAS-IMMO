@@ -1,6 +1,8 @@
 import type { Metadata } from 'next'
 import { AdminDashboardClient } from '@/components/AdminDashboardClient'
 import { getAuthenticatedAdmin, isLocalAdminAuthConfigured } from '@/lib/auth'
+import { getDictionary } from '@/lib/i18n'
+import { getServerLocale } from '@/lib/i18n-server'
 import {
   getAdminDashboardStats,
   getSiteSettings,
@@ -11,12 +13,16 @@ import { getStorageMode, getSupabaseEnv } from '@/lib/supabase-server'
 
 export const dynamic = 'force-dynamic'
 
-export const metadata: Metadata = {
-  title: 'لوحة التحكم الإدارية',
-  robots: {
-    index: false,
-    follow: false,
-  },
+export async function generateMetadata(): Promise<Metadata> {
+  const locale = await getServerLocale()
+  const t = getDictionary(locale)
+  return {
+    title: t.seo.adminTitle,
+    robots: {
+      index: false,
+      follow: false,
+    },
+  }
 }
 
 export default async function AdminPage() {

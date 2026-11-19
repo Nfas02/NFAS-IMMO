@@ -15,6 +15,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { usePlatform } from '@/components/PlatformProvider'
+import { getLocalizedTaxonomyName } from '@/lib/i18n-content'
 import type {
   PropertyTypeOption,
   PropertyUsageOption,
@@ -22,38 +24,12 @@ import type {
 } from '@/lib/types'
 import type { TaxonomyKind } from '@/lib/validation'
 
-const KIND_META: Record<
-  TaxonomyKind,
-  { label: string; singular: string; codePlaceholder: string; arPlaceholder: string; frPlaceholder: string }
-> = {
-  property_types: {
-    label: 'أنواع العقارات',
-    singular: 'نوع عقار',
-    codePlaceholder: 'penthouse',
-    arPlaceholder: 'بنتهاوس',
-    frPlaceholder: 'Penthouse',
-  },
-  property_usages: {
-    label: 'استعمالات العقار',
-    singular: 'استعمال عقار',
-    codePlaceholder: 'medical',
-    arPlaceholder: 'طبي / عيادة',
-    frPlaceholder: 'Médical',
-  },
-  transaction_types: {
-    label: 'أنواع المعاملات',
-    singular: 'نوع معاملة',
-    codePlaceholder: 'vacation_rent',
-    arPlaceholder: 'للكراء السياحي',
-    frPlaceholder: 'Location vacances',
-  },
-}
-
 interface TaxonomyFormState {
   id?: string
   code: string
   name_ar: string
   name_fr: string
+  name_en: string
   legacy_labels_text: string
   legacy_code: 'sale' | 'rent'
   sort_order: string
@@ -65,6 +41,7 @@ const EMPTY_TAXONOMY_FORM: TaxonomyFormState = {
   code: '',
   name_ar: '',
   name_fr: '',
+  name_en: '',
   legacy_labels_text: '',
   legacy_code: 'sale',
   sort_order: '100',
@@ -82,6 +59,9 @@ export function AdminTaxonomyManager({
 }: {
   onCatalogMutated: () => Promise<void> | void
 }) {
+  const { locale, t } = usePlatform()
+  const mgr = t.admin.taxonomyMgr
+
   const [kind, setKind] = useState<TaxonomyKind>('property_types')
   const [propertyTypes, setPropertyTypes] = useState<PropertyTypeOption[]>([])
   const [propertyUsages, setPropertyUsages] = useState<PropertyUsageOption[]>([])
@@ -107,7 +87,10 @@ export function AdminTaxonomyManager({
   const loadTaxonomy = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetch('/api/admin/taxonomy', { cache: 'no-store' })
+      const res = await fetch('/api/admin/taxonomy', {
+        cache: 'no-store',
+        headers: { 'x-nfas-locale': locale },
+      })
       const data = (await res.json()) as {
         propertyTypes?: PropertyTypeOption[]
         propertyUsages?: PropertyUsageOption[]
@@ -117,7 +100,7 @@ export function AdminTaxonomyManager({
       if (!res.ok) {
         setFeedback({
           type: 'error',
-          text: data.error || 'تعذر تحميل تصنيفات العقارات.',
+          text: data.error || t.admin.messages.loadError,
         })
         return
       }
@@ -133,16 +116,19 @@ export function AdminTaxonomyManager({
     } catch {
       setFeedback({
         type: 'error',
-        text: 'تعذر الاتصال بالخادم لتحميل التصنيفات.',
+        text: t.admin.messages.connectError,
       })
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [locale, t.admin.messages.connectError, t.admin.messages.loadError])
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/admin/taxonomy', { cache: 'no-store' })
+    fetch('/api/admin/taxonomy', {
+      cache: 'no-store',
+      headers: { 'x-nfas-locale': locale },
+    })
       .then(async (res) => {
         const data = (await res.json()) as {
           propertyTypes?: PropertyTypeOption[]
@@ -154,7 +140,7 @@ export function AdminTaxonomyManager({
         if (!res.ok) {
           setFeedback({
             type: 'error',
-            text: data.error || 'تعذر تحميل تصنيفات العقارات.',
+            text: data.error || t.admin.messages.loadError,
           })
           return
         }
@@ -172,7 +158,7 @@ export function AdminTaxonomyManager({
         if (!cancelled) {
           setFeedback({
             type: 'error',
-            text: 'تعذر الاتصال بالخادم لتحميل التصنيفات.',
+            text: t.admin.messages.connectError,
           })
         }
       })
@@ -184,7 +170,7 @@ export function AdminTaxonomyManager({
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [locale, t.admin.messages.connectError, t.admin.messages.loadError])
 
   const currentItems: TaxonomyRow[] = useMemo(() => {
     const source: TaxonomyRow[] =
@@ -197,15 +183,18 @@ export function AdminTaxonomyManager({
     return source
       .filter((item) => {
         if (!q) return true
-        const hay = `${item.name_ar} ${item.name_fr} ${item.code}`.toLowerCase()
+        const hay = `${item.name_ar} ${item.name_fr} ${item.name_en || ''} ${item.code}`.toLowerCase()
         return hay.includes(q)
       })
       .sort(
         (a, b) =>
           a.sort_order - b.sort_order ||
-          a.name_ar.localeCompare(b.name_ar, 'ar'),
+          getLocalizedTaxonomyName(a, kind, locale).localeCompare(
+            getLocalizedTaxonomyName(b, kind, locale),
+            locale,
+          ),
       )
-  }, [kind, propertyTypes, propertyUsages, transactionTypes, search])
+  }, [kind, propertyTypes, propertyUsages, transactionTypes, search, locale])
 
   function openCreateModal() {
     setFormError(null)
@@ -220,6 +209,7 @@ export function AdminTaxonomyManager({
       code: item.code,
       name_ar: item.name_ar,
       name_fr: item.name_fr,
+      name_en: item.name_en || '',
       legacy_labels_text:
         'legacy_labels' in item ? item.legacy_labels.join('، ') : '',
       legacy_code:
@@ -248,6 +238,7 @@ export function AdminTaxonomyManager({
       code: form.code.trim().toLowerCase(),
       name_ar: form.name_ar.trim(),
       name_fr: form.name_fr.trim(),
+      name_en: form.name_en.trim(),
       sort_order: Number(form.sort_order || 100),
       is_active: form.is_active,
       is_archived: form.is_archived,
@@ -262,23 +253,26 @@ export function AdminTaxonomyManager({
     try {
       const res = await fetch('/api/admin/taxonomy', {
         method: form.id ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nfas-locale': locale,
+        },
         body: JSON.stringify(payload),
       })
       const data = (await res.json()) as { error?: string; message?: string }
       if (!res.ok) {
-        setFormError(data.error || 'تعذر حفظ التصنيف.')
+        setFormError(data.error || t.admin.messages.propertySaveError)
         return
       }
       setFormOpen(false)
       setFeedback({
         type: 'success',
-        text: data.message || 'تم حفظ التصنيف بنجاح.',
+        text: data.message || t.admin.messages.propertySaved,
       })
       await loadTaxonomy()
       await onCatalogMutated()
     } catch {
-      setFormError('تعذر الاتصال بالخادم.')
+      setFormError(t.common.connectionError)
     } finally {
       setSaving(false)
     }
@@ -292,25 +286,28 @@ export function AdminTaxonomyManager({
     try {
       const res = await fetch('/api/admin/taxonomy', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nfas-locale': locale,
+        },
         body: JSON.stringify({ kind, id: item.id, ...patch }),
       })
       const data = (await res.json()) as { error?: string; message?: string }
       if (!res.ok) {
         setFeedback({
           type: 'error',
-          text: data.error || 'تعذر تحديث حالة التصنيف.',
+          text: data.error || t.admin.messages.connectError,
         })
         return
       }
       setFeedback({
         type: 'success',
-        text: data.message || 'تم تحديث التصنيف بنجاح.',
+        text: data.message || t.admin.messages.propertySaved,
       })
       await loadTaxonomy()
       await onCatalogMutated()
     } catch {
-      setFeedback({ type: 'error', text: 'تعذر الاتصال بالخادم.' })
+      setFeedback({ type: 'error', text: t.common.connectionError })
     }
   }
 
@@ -323,13 +320,16 @@ export function AdminTaxonomyManager({
         `/api/admin/taxonomy?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(
           deleteCandidate.id,
         )}`,
-        { method: 'DELETE' },
+        {
+          method: 'DELETE',
+          headers: { 'x-nfas-locale': locale },
+        },
       )
       const data = (await res.json()) as { error?: string; message?: string }
       if (!res.ok) {
         setFeedback({
           type: 'error',
-          text: data.error || 'تعذر حذف التصنيف.',
+          text: data.error || t.admin.messages.connectError,
         })
         setDeleteCandidate(null)
         return
@@ -337,29 +337,26 @@ export function AdminTaxonomyManager({
       setDeleteCandidate(null)
       setFeedback({
         type: 'success',
-        text: data.message || 'تم حذف التصنيف بنجاح.',
+        text: data.message || t.admin.messages.propertyDeleted,
       })
       await loadTaxonomy()
       await onCatalogMutated()
     } catch {
-      setFeedback({ type: 'error', text: 'تعذر الاتصال بالخادم.' })
+      setFeedback({ type: 'error', text: t.common.connectionError })
     } finally {
       setDeleting(false)
     }
   }
 
-  const meta = KIND_META[kind]
+  const meta = mgr.kinds[kind]
+  const locMgr = t.admin.locationsMgr
 
   return (
-    <section className="space-y-5" aria-label="إدارة التصنيفات وأنواع العقارات">
+    <section className="space-y-5" aria-label={mgr.title}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl bg-white border border-[#E2DDD0] p-5">
         <div className="space-y-1">
-          <h2 className="text-lg font-bold text-[#123D32]">
-            إدارة التصنيفات وأنواع العقارات
-          </h2>
-          <p className="text-xs text-[#58655E]">
-            تحكّم ديناميكياً في أنواع العقارات، استعمالات العقار، وأنواع المعاملات. تظهر أي عناصر نشطة مباشرة في فلاتر البحث والخريطة ونماذج الإعلانات.
-          </p>
+          <h2 className="text-lg font-bold text-[#123D32]">{mgr.title}</h2>
+          <p className="text-xs text-[#58655E]">{mgr.subtitle}</p>
         </div>
 
         <button
@@ -368,7 +365,7 @@ export function AdminTaxonomyManager({
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#C6A052] px-5 py-2.5 text-xs font-bold text-[#0C2D26] hover:bg-[#d4b064] shrink-0"
         >
           <Plus className="size-4" />
-          <span>إضافة {meta.singular}</span>
+          <span>{`${mgr.addPrefix} ${meta.singular}`}</span>
         </button>
       </div>
 
@@ -397,7 +394,7 @@ export function AdminTaxonomyManager({
                     : 'bg-[#F7F5EF] text-[#58655E] hover:text-[#202923]'
                 }`}
               >
-                <span>{KIND_META[k].label}</span>
+                <span>{mgr.kinds[k].label}</span>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] tabular-nums ${
                     kind === k
@@ -413,14 +410,14 @@ export function AdminTaxonomyManager({
         </div>
 
         <div className="relative w-full sm:w-64">
-          <Search className="size-3.5 text-[#58655E] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="size-3.5 text-[#58655E] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث في التصنيفات..."
-            aria-label="بحث في التصنيفات"
-            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] pr-9 pl-3 py-2 text-xs text-[#202923] outline-none focus:border-[#123D32]"
+            placeholder={mgr.searchPlaceholder}
+            aria-label={mgr.searchPlaceholder}
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] ps-9 pe-3 py-2 text-xs text-[#202923] outline-none focus:border-[#123D32]"
           />
         </div>
       </div>
@@ -441,7 +438,7 @@ export function AdminTaxonomyManager({
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            aria-label="إغلاق التنبيه"
+            aria-label={t.common.close}
           >
             <X className="size-4" />
           </button>
@@ -452,30 +449,31 @@ export function AdminTaxonomyManager({
         {loading ? (
           <div className="p-10 flex items-center justify-center gap-2 text-xs text-[#58655E]">
             <Loader2 className="size-4 animate-spin text-[#C6A052]" />
-            <span>جاري تحميل التصنيفات...</span>
+            <span>{mgr.loading}</span>
           </div>
         ) : currentItems.length === 0 ? (
           <div className="p-10 text-center space-y-2 text-xs text-[#58655E]">
             <Tags className="size-6 mx-auto text-[#C6A052]" />
-            <p>لا توجد عناصر مطابقة للبحث الحالي.</p>
+            <p>{mgr.empty}</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-right border-collapse text-xs sm:text-sm">
+            <table className="w-full text-start border-collapse text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-[#E2DDD0] bg-[#F7F5EF] text-xs text-[#58655E]">
-                  <th className="py-3 px-4">الاسم بالعربية</th>
-                  <th className="py-3 px-4">الاسم بالفرنسية</th>
-                  <th className="py-3 px-4">الرمز البرمجي</th>
+                  <th className="py-3 px-4 text-start">{mgr.headers.nameAr}</th>
+                  <th className="py-3 px-4 text-start">{mgr.headers.nameFr}</th>
+                  <th className="py-3 px-4 text-start">{mgr.headers.nameEn}</th>
+                  <th className="py-3 px-4 text-start">{mgr.headers.code}</th>
                   {kind === 'property_types' && (
-                    <th className="py-3 px-4">التوافق مع التسميات السابقة</th>
+                    <th className="py-3 px-4 text-start">{mgr.headers.legacyLabels}</th>
                   )}
                   {kind === 'transaction_types' && (
-                    <th className="py-3 px-4">المعاملة الأساسية</th>
+                    <th className="py-3 px-4 text-start">{mgr.headers.legacyTx}</th>
                   )}
-                  <th className="py-3 px-3">الترتيب</th>
-                  <th className="py-3 px-4">الحالة</th>
-                  <th className="py-3 px-4 text-left">إجراءات</th>
+                  <th className="py-3 px-3 text-start">{mgr.headers.order}</th>
+                  <th className="py-3 px-4 text-start">{mgr.headers.status}</th>
+                  <th className="py-3 px-4 text-end">{mgr.headers.actions}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECE8DD]">
@@ -486,6 +484,9 @@ export function AdminTaxonomyManager({
                     </td>
                     <td className="py-3 px-4 text-xs text-[#58655E]" dir="ltr">
                       {item.name_fr || '—'}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-[#58655E]" dir="ltr">
+                      {item.name_en || '—'}
                     </td>
                     <td className="py-3 px-4 text-xs font-mono text-[#202923]" dir="ltr">
                       {item.code}
@@ -500,8 +501,8 @@ export function AdminTaxonomyManager({
                     {kind === 'transaction_types' && (
                       <td className="py-3 px-4 text-xs text-[#58655E]">
                         {'legacy_code' in item && item.legacy_code === 'rent'
-                          ? 'كراء (rent)'
-                          : 'بيع (sale)'}
+                          ? mgr.legacyRent
+                          : mgr.legacySale}
                       </td>
                     )}
                     <td className="py-3 px-3 tabular-nums text-xs text-[#58655E]">
@@ -510,15 +511,15 @@ export function AdminTaxonomyManager({
                     <td className="py-3 px-4 whitespace-nowrap">
                       {item.is_archived ? (
                         <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
-                          مؤرشف
+                          {locMgr.statusArchived}
                         </span>
                       ) : item.is_active ? (
                         <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                          نشط
+                          {locMgr.statusActive}
                         </span>
                       ) : (
                         <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                          مخفي
+                          {locMgr.statusHidden}
                         </span>
                       )}
                     </td>
@@ -527,8 +528,8 @@ export function AdminTaxonomyManager({
                         <button
                           type="button"
                           onClick={() => openEditModal(item)}
-                          title="تعديل"
-                          aria-label={`تعديل ${item.name_ar}`}
+                          title={t.common.edit}
+                          aria-label={`${t.common.edit} ${getLocalizedTaxonomyName(item, kind, locale)}`}
                           className="rounded-lg border border-[#E2DDD0] p-1.5 text-[#123D32] hover:bg-[#F7F5EF]"
                         >
                           <Pencil className="size-3.5" />
@@ -540,11 +541,11 @@ export function AdminTaxonomyManager({
                               is_active: !item.is_active,
                             })
                           }
-                          title={item.is_active ? 'إخفاء' : 'تفعيل'}
+                          title={item.is_active ? locMgr.hideTooltip : locMgr.showTooltip}
                           aria-label={
                             item.is_active
-                              ? `إخفاء ${item.name_ar}`
-                              : `تفعيل ${item.name_ar}`
+                              ? `${locMgr.hideTooltip} ${getLocalizedTaxonomyName(item, kind, locale)}`
+                              : `${locMgr.showTooltip} ${getLocalizedTaxonomyName(item, kind, locale)}`
                           }
                           className="rounded-lg border border-[#E2DDD0] p-1.5 text-[#123D32] hover:bg-[#F7F5EF]"
                         >
@@ -562,11 +563,11 @@ export function AdminTaxonomyManager({
                               is_active: item.is_archived ? true : false,
                             })
                           }
-                          title={item.is_archived ? 'استعادة' : 'أرشفة'}
+                          title={item.is_archived ? locMgr.restoreTooltip : locMgr.archiveTooltip}
                           aria-label={
                             item.is_archived
-                              ? `استعادة ${item.name_ar}`
-                              : `أرشفة ${item.name_ar}`
+                              ? `${locMgr.restoreTooltip} ${getLocalizedTaxonomyName(item, kind, locale)}`
+                              : `${locMgr.archiveTooltip} ${getLocalizedTaxonomyName(item, kind, locale)}`
                           }
                           className="rounded-lg border border-[#E2DDD0] p-1.5 text-[#58655E] hover:bg-[#F7F5EF]"
                         >
@@ -579,8 +580,8 @@ export function AdminTaxonomyManager({
                         <button
                           type="button"
                           onClick={() => setDeleteCandidate(item)}
-                          title="حذف"
-                          aria-label={`حذف ${item.name_ar}`}
+                          title={t.common.delete}
+                          aria-label={`${t.common.delete} ${getLocalizedTaxonomyName(item, kind, locale)}`}
                           className="rounded-lg border border-[#E2DDD0] p-1.5 text-red-700 hover:bg-red-50"
                         >
                           <Trash2 className="size-3.5" />
@@ -608,12 +609,12 @@ export function AdminTaxonomyManager({
                 id="taxonomy-modal-title"
                 className="text-lg font-bold text-[#123D32]"
               >
-                {form.id ? `تعديل ${meta.singular}` : `إضافة ${meta.singular}`}
+                {form.id ? `${t.common.edit} — ${meta.singular}` : `${mgr.addPrefix} ${meta.singular}`}
               </h3>
               <button
                 type="button"
                 onClick={() => setFormOpen(false)}
-                aria-label="إغلاق"
+                aria-label={t.common.close}
                 className="rounded-lg p-1.5 text-[#58655E] hover:text-[#202923]"
               >
                 <X className="size-5" />
@@ -623,7 +624,7 @@ export function AdminTaxonomyManager({
             <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>الرمز البرمجي (Code) *</span>
+                  <span>{mgr.fieldCode}</span>
                   <input
                     type="text"
                     required
@@ -631,12 +632,12 @@ export function AdminTaxonomyManager({
                     value={form.code}
                     onChange={(e) => setForm({ ...form, code: e.target.value })}
                     placeholder={meta.codePlaceholder}
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm font-mono text-right text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm font-mono text-start text-[#202923]"
                   />
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>ترتيب العرض</span>
+                  <span>{mgr.fieldOrder}</span>
                   <input
                     type="number"
                     min={0}
@@ -650,7 +651,7 @@ export function AdminTaxonomyManager({
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>الاسم بالعربية *</span>
+                  <span>{mgr.fieldNameAr}</span>
                   <input
                     type="text"
                     required
@@ -664,7 +665,7 @@ export function AdminTaxonomyManager({
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>الاسم بالفرنسية (اختياري)</span>
+                  <span>{mgr.fieldNameFr}</span>
                   <input
                     type="text"
                     dir="ltr"
@@ -673,21 +674,35 @@ export function AdminTaxonomyManager({
                       setForm({ ...form, name_fr: e.target.value })
                     }
                     placeholder={meta.frPlaceholder}
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-right text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-start text-[#202923]"
+                  />
+                </label>
+
+                <label className="sm:col-span-2 space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>{mgr.fieldNameEn}</span>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={form.name_en}
+                    onChange={(e) =>
+                      setForm({ ...form, name_en: e.target.value })
+                    }
+                    placeholder={meta.enPlaceholder}
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-start text-[#202923]"
                   />
                 </label>
               </div>
 
               {kind === 'property_types' && (
                 <label className="block space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>تسميات قديمة متوافقة (اختياري، مفصولة بفاصلة)</span>
+                  <span>{mgr.fieldLegacyLabels}</span>
                   <input
                     type="text"
                     value={form.legacy_labels_text}
                     onChange={(e) =>
                       setForm({ ...form, legacy_labels_text: e.target.value })
                     }
-                    placeholder="مثال: بنتهاوس، شقة سطح"
+                    placeholder={mgr.fieldLegacyLabelsPlaceholder}
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-[#202923]"
                   />
                 </label>
@@ -695,7 +710,7 @@ export function AdminTaxonomyManager({
 
               {kind === 'transaction_types' && (
                 <label className="block space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>المعاملة الأساسية المتوافقة</span>
+                  <span>{mgr.fieldLegacyTx}</span>
                   <select
                     value={form.legacy_code}
                     onChange={(e) =>
@@ -706,8 +721,8 @@ export function AdminTaxonomyManager({
                     }
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-[#202923]"
                   >
-                    <option value="sale">بيع (sale)</option>
-                    <option value="rent">كراء (rent)</option>
+                    <option value="sale">{mgr.legacySale}</option>
+                    <option value="rent">{mgr.legacyRent}</option>
                   </select>
                 </label>
               )}
@@ -721,7 +736,7 @@ export function AdminTaxonomyManager({
                       setForm({ ...form, is_active: e.target.checked })
                     }
                   />
-                  <span>نشط في الواجهة</span>
+                  <span>{locMgr.activeInUi}</span>
                 </label>
 
                 <label className="inline-flex items-center gap-2">
@@ -732,7 +747,7 @@ export function AdminTaxonomyManager({
                       setForm({ ...form, is_archived: e.target.checked })
                     }
                   />
-                  <span>مؤرشف</span>
+                  <span>{locMgr.archived}</span>
                 </label>
               </div>
 
@@ -751,14 +766,14 @@ export function AdminTaxonomyManager({
                   onClick={() => setFormOpen(false)}
                   className="rounded-xl border border-[#E2DDD0] px-4 py-2 text-xs font-medium text-[#58655E]"
                 >
-                  إلغاء
+                  {t.common.cancel}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
                   className="rounded-xl bg-[#123D32] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60"
                 >
-                  {saving ? 'جاري الحفظ...' : 'حفظ التصنيف'}
+                  {saving ? t.common.saving : mgr.saveTaxonomy}
                 </button>
               </div>
             </form>
@@ -778,14 +793,14 @@ export function AdminTaxonomyManager({
               id="delete-taxonomy-title"
               className="text-base font-bold text-[#123D32]"
             >
-              تأكيد حذف التصنيف
+              {mgr.deleteTitle}
             </h3>
             <p className="text-xs leading-6 text-[#58655E]">
-              هل أنت متأكد من حذف{' '}
+              {mgr.deleteBodyPrefix}{' '}
               <strong className="text-[#202923]">
-                {deleteCandidate.name_ar}
+                {getLocalizedTaxonomyName(deleteCandidate, kind, locale)}
               </strong>
-              ؟ إذا كان هذا التصنيف مستخدماً في إعلانات قائمة، سيُمنع الحذف تلقائياً ويمكنك أرشفته لإخفائه عن الإعلانات الجديدة مع الحفاظ على الإعلانات الحالية.
+              {mgr.deleteBodySuffix}
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -794,7 +809,7 @@ export function AdminTaxonomyManager({
                 onClick={() => setDeleteCandidate(null)}
                 className="rounded-xl border border-[#E2DDD0] px-4 py-2 text-xs font-medium text-[#58655E]"
               >
-                إلغاء
+                {t.common.cancel}
               </button>
               <button
                 type="button"
@@ -802,7 +817,7 @@ export function AdminTaxonomyManager({
                 onClick={() => void confirmDelete()}
                 className="rounded-xl bg-red-700 px-5 py-2 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
               >
-                {deleting ? 'جاري الحذف...' : 'حذف نهائياً'}
+                {deleting ? t.common.deleting : mgr.deleteConfirm}
               </button>
             </div>
           </div>

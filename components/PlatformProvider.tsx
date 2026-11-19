@@ -5,15 +5,27 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
 import { buildDefaultCatalog, filterActiveCatalog } from '@/lib/catalog-defaults'
+import {
+  DEFAULT_LOCALE,
+  LOCALE_COOKIE_NAME,
+  getDictionary,
+  getLocaleDirection,
+  localizePath,
+  stripLocalePrefix,
+  type TranslationDictionary,
+} from '@/lib/i18n'
 import type {
   AccountStatus,
   AgentVerificationStatus,
   DynamicCatalogData,
+  Locale,
   Property,
   SiteSettings,
   UserRole,
@@ -33,6 +45,10 @@ export interface ClientAuthUser {
 }
 
 interface PlatformContextValue {
+  locale: Locale
+  dir: 'rtl' | 'ltr'
+  t: TranslationDictionary
+  setLocale: (nextLocale: Locale) => void
   settings: SiteSettings
   catalog: DynamicCatalogData
   currentUser: ClientAuthUser | null
@@ -156,13 +172,25 @@ export function PlatformProvider({
   initialSettings,
   initialCatalog = FALLBACK_CATALOG,
   initialAuthConfigured = false,
+  initialLocale = DEFAULT_LOCALE,
   children,
 }: {
   initialSettings: SiteSettings
   initialCatalog?: DynamicCatalogData
   initialAuthConfigured?: boolean
+  initialLocale?: Locale
   children: ReactNode
 }) {
+  const router = useRouter()
+  const pathname = usePathname() || '/'
+  const [localeState, setLocaleState] = useState<Locale>(initialLocale)
+  const [prevInitialLocale, setPrevInitialLocale] =
+    useState<Locale>(initialLocale)
+  if (prevInitialLocale !== initialLocale) {
+    setPrevInitialLocale(initialLocale)
+    setLocaleState(initialLocale)
+  }
+
   const [settings, setSettings] = useState<SiteSettings>(initialSettings)
   const [catalog, setCatalog] = useState<DynamicCatalogData>(initialCatalog)
   const [currentUser, setCurrentUser] = useState<ClientAuthUser | null>(null)
@@ -183,6 +211,41 @@ export function PlatformProvider({
   const inFlightFavsRef = useRef<Set<string>>(new Set())
   const compareIdsRef = useRef<string[]>([])
   const compareReqCounterRef = useRef(0)
+
+  const pathInfo = useMemo(() => stripLocalePrefix(pathname), [pathname])
+  const locale = pathInfo.locale ?? localeState
+  const dir = getLocaleDirection(locale)
+  const t = useMemo(() => getDictionary(locale), [locale])
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale
+      document.documentElement.dir = dir
+    }
+  }, [locale, dir])
+
+  const setLocale = useCallback(
+    (nextLocale: Locale) => {
+      if (typeof document !== 'undefined') {
+        document.cookie = `${LOCALE_COOKIE_NAME}=${nextLocale}; path=/; max-age=31536000; samesite=lax`
+        document.documentElement.lang = nextLocale
+        document.documentElement.dir = getLocaleDirection(nextLocale)
+      }
+      setLocaleState(nextLocale)
+      const basePath = stripLocalePrefix(pathname).pathname
+      let queryStr = ''
+      if (typeof window !== 'undefined' && window.location.search) {
+        const sp = new URLSearchParams(window.location.search)
+        sp.delete('lang')
+        const qs = sp.toString()
+        if (qs) queryStr = `?${qs}`
+      }
+      const target = localizePath(basePath, nextLocale) + queryStr
+      router.push(target)
+      router.refresh()
+    },
+    [pathname, router],
+  )
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg)
@@ -244,8 +307,14 @@ export function PlatformProvider({
       // ignore
     }
     setCurrentUser(null)
-    showToast('تم تسجيل الخروج بنجاح.')
-  }, [showToast])
+    showToast(
+      locale === 'fr'
+        ? 'Déconnexion réussie.'
+        : locale === 'en'
+          ? 'Signed out successfully.'
+          : 'تم تسجيل الخروج بنجاح.',
+    )
+  }, [locale, showToast])
 
   const refreshCompareProperties = useCallback(
     async (options?: { notifyRemoved?: boolean }) => {
@@ -270,7 +339,7 @@ export function PlatformProvider({
         if (reqId !== compareReqCounterRef.current) return
 
         if (!res.ok) {
-          throw new Error('تعذر تحديث بيانات العقارات المختارة للمقارنة.')
+          throw new Error('compare_fetch_failed')
         }
 
         const data = (await res.json()) as {
@@ -309,15 +378,27 @@ export function PlatformProvider({
 
         if (removedCount > 0 && options?.notifyRemoved) {
           showToast(
-            removedCount === 1
-              ? 'تمت إزالة عقار لم يعد متاحاً من قائمة المقارنة.'
-              : `تمت إزالة ${removedCount} عقارات لم تعد متاحة من قائمة المقارنة.`,
+            locale === 'fr'
+              ? removedCount === 1
+                ? "Un bien qui n'est plus disponible a été retiré du comparateur."
+                : `${removedCount} biens qui ne sont plus disponibles ont été retirés du comparateur.`
+              : locale === 'en'
+                ? removedCount === 1
+                  ? 'An unavailable property was removed from your comparison list.'
+                  : `${removedCount} unavailable properties were removed from your comparison list.`
+                : removedCount === 1
+                  ? 'تمت إزالة عقار لم يعد متاحاً من قائمة المقارنة.'
+                  : `تمت إزالة ${removedCount} عقارات لم تعد متاحة من قائمة المقارنة.`,
           )
         }
       } catch {
         if (reqId !== compareReqCounterRef.current) return
         setCompareError(
-          'تعذر تحديث بيانات العقارات المختارة للمقارنة. يرجى المحاولة مرة أخرى.',
+          locale === 'fr'
+            ? 'Impossible de mettre à jour les biens à comparer. Veuillez réessayer.'
+            : locale === 'en'
+              ? 'Unable to refresh comparison properties. Please try again.'
+              : 'تعذر تحديث بيانات العقارات المختارة للمقارنة. يرجى المحاولة مرة أخرى.',
         )
       } finally {
         if (reqId === compareReqCounterRef.current) {
@@ -325,7 +406,7 @@ export function PlatformProvider({
         }
       }
     },
-    [showToast],
+    [locale, showToast],
   )
 
   // Initial client hydration + server reconciliation
@@ -458,14 +539,22 @@ export function PlatformProvider({
       applyFavoriteIds(validIds, true)
       if (removedCount > 0) {
         showToast(
-          removedCount === 1
-            ? 'تمت إزالة عقار لم يعد متاحاً من قائمة المفضلة.'
-            : `تمت إزالة ${removedCount} عقارات لم تعد متاحة من قائمة المفضلة.`,
+          locale === 'fr'
+            ? removedCount === 1
+              ? "Un bien qui n'est plus disponible a été retiré de vos favoris."
+              : `${removedCount} biens qui ne sont plus disponibles ont été retirés de vos favoris.`
+            : locale === 'en'
+              ? removedCount === 1
+                ? 'An unavailable property was removed from your favorites.'
+                : `${removedCount} unavailable properties were removed from your favorites.`
+              : removedCount === 1
+                ? 'تمت إزالة عقار لم يعد متاحاً من قائمة المفضلة.'
+                : `تمت إزالة ${removedCount} عقارات لم تعد متاحة من قائمة المفضلة.`,
         )
         fetch('/api/favorites', { cache: 'no-store' }).catch(() => undefined)
       }
     },
-    [applyFavoriteIds, showToast],
+    [applyFavoriteIds, locale, showToast],
   )
 
   const toggleFavorite = useCallback(
@@ -520,10 +609,7 @@ export function PlatformProvider({
         }
 
         if (!res.ok || !payload || !Array.isArray(payload.favorites)) {
-          rollbackSingle(
-            payload?.error ||
-              'تعذر تحديث قائمة المفضلة. يرجى المحاولة مرة أخرى.',
-          )
+          rollbackSingle(payload?.error || t.overlays.toastFavSyncError)
           return
         }
 
@@ -535,19 +621,17 @@ export function PlatformProvider({
         applyFavoriteIds(serverFavs, true)
         showToast(
           payload.isFavorite
-            ? 'تم حفظ العقار في المفضلة'
-            : 'تمت إزالة العقار من المفضلة',
+            ? t.overlays.toastAddedFav
+            : t.overlays.toastRemovedFav,
         )
       } catch {
-        rollbackSingle(
-          'تعذر الاتصال بالخادم لتحديث المفضلة. يرجى التحقق من الاتصال والمحاولة مجدداً.',
-        )
+        rollbackSingle(t.common.connectionError)
       } finally {
         inFlightFavsRef.current.delete(cleanId)
         setPendingFavoriteIds(Array.from(inFlightFavsRef.current))
       }
     },
-    [applyFavoriteIds, showToast],
+    [applyFavoriteIds, showToast, t],
   )
 
   const toggleCompare = useCallback(
@@ -561,12 +645,12 @@ export function PlatformProvider({
         setCompareIds(nextIds)
         setCompareList((prev) => prev.filter((p) => p.id !== property.id))
         writeStorageArray(COMPARE_IDS_STORAGE_KEY, nextIds)
-        showToast('تمت إزالة العقار من المقارنة')
+        showToast(t.overlays.toastCompareRemoved)
         return
       }
 
       if (currentIds.length >= MAX_COMPARE_ITEMS) {
-        showToast('يمكنك مقارنة 3 عقارات كحد أقصى في نفس الوقت')
+        showToast(t.overlays.toastCompareMax)
         return
       }
 
@@ -578,9 +662,9 @@ export function PlatformProvider({
         return [...prev, property]
       })
       writeStorageArray(COMPARE_IDS_STORAGE_KEY, nextIds)
-      showToast('تمت إضافة العقار إلى المقارنة')
+      showToast(t.overlays.toastCompareAdded)
     },
-    [showToast],
+    [showToast, t],
   )
 
   const removeCompare = useCallback((propertyId: string) => {
@@ -618,12 +702,16 @@ export function PlatformProvider({
 
   const toastPositionClass =
     compareIds.length > 0 && !compareOpen
-      ? 'bottom-36 left-4 right-4 sm:right-auto sm:bottom-24 sm:left-5'
-      : 'bottom-20 left-4 right-4 sm:right-auto sm:bottom-24 sm:left-5'
+      ? 'bottom-36 start-4 end-4 sm:end-auto sm:bottom-24 sm:start-5'
+      : 'bottom-20 start-4 end-4 sm:end-auto sm:bottom-24 sm:start-5'
 
   return (
     <PlatformContext.Provider
       value={{
+        locale,
+        dir,
+        t,
+        setLocale,
         settings,
         catalog,
         currentUser,

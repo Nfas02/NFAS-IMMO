@@ -1,6 +1,7 @@
 import type {
   AccountStatus,
   AgentVerificationStatus,
+  Locale,
   LocationVisibility,
   Property,
   PropertyRevision,
@@ -101,6 +102,63 @@ export function canReceiveVerifiedAgentBadge(
   return verificationStatus === 'verified' && accountStatus === 'active'
 }
 
+const PERMISSION_MESSAGES = {
+  ar: {
+    inactiveOrUnauthorized: 'الحساب غير نشط أو غير مصرح له.',
+    cannotChangeRoles: 'لا يمكن للمستخدم تغيير دوره أو أدوار المستخدمين الآخرين.',
+    cannotEditOwnRole: 'لا يمكن للمسؤول تعديل دوره الشخصي مباشرة.',
+    superAdminOnlyRole: 'تعيين أو تعديل الصلاحيات الإدارية حصري للمسؤول الأعلى (super_admin).',
+    inactiveAccount: 'الحساب غير نشط.',
+    noEditProperty: 'لا تملك صلاحية تعديل هذا العقار.',
+    adminOnlyPublish: 'نشر العقارات أو تغيير حالة المراجعة حصري لإدارة المنصة.',
+    publishedRevisionRequired:
+      'العقار المنشور لا يمكن تعديل حالته مباشرة؛ أرسل تعديلاً للمراجعة.',
+    transitionNotAllowed: 'انتقال حالة العقار غير مسموح به.',
+    unauthorizedRevision: 'غير مصرح لك بتقديم تعديل على هذا العقار.',
+    adminOnlyApproveRevision: 'الموافقة على تعديلات العقارات حصرية لإدارة المنصة.',
+    revisionMismatch: 'التعديل لا يطابق العقار المحدد.',
+    revisionNotPending: 'هذا التعديل ليس في انتظار المراجعة.',
+  },
+  fr: {
+    inactiveOrUnauthorized: 'Compte inactif ou non autorisé.',
+    cannotChangeRoles: "L'utilisateur ne peut pas modifier son rôle ni celui des autres.",
+    cannotEditOwnRole: "Un administrateur ne peut pas modifier son propre rôle directement.",
+    superAdminOnlyRole:
+      'La gestion des rôles administratifs est réservée au super administrateur (super_admin).',
+    inactiveAccount: 'Compte inactif.',
+    noEditProperty: "Vous n'êtes pas autorisé à modifier ce bien.",
+    adminOnlyPublish:
+      'La publication et la modération des biens sont réservées à la direction de la plateforme.',
+    publishedRevisionRequired:
+      'Un bien publié ne peut pas changer de statut directement ; soumettez une révision.',
+    transitionNotAllowed: 'Transition de statut non autorisée.',
+    unauthorizedRevision: "Vous n'êtes pas autorisé à proposer une révision pour ce bien.",
+    adminOnlyApproveRevision:
+      "L'approbation des révisions est réservée aux administrateurs.",
+    revisionMismatch: 'La révision ne correspond pas au bien sélectionné.',
+    revisionNotPending: "Cette révision n'est plus en attente de validation.",
+  },
+  en: {
+    inactiveOrUnauthorized: 'Account is inactive or unauthorized.',
+    cannotChangeRoles: 'Users cannot change their own role or other users’ roles.',
+    cannotEditOwnRole: 'An administrator cannot modify their own role directly.',
+    superAdminOnlyRole:
+      'Assigning or changing admin roles is restricted to super_admin.',
+    inactiveAccount: 'Account is inactive.',
+    noEditProperty: 'You do not have permission to edit this property.',
+    adminOnlyPublish:
+      'Publishing properties and changing review statuses are restricted to platform admins.',
+    publishedRevisionRequired:
+      'A published property status cannot be changed directly; submit a revision for review.',
+    transitionNotAllowed: 'Property status transition is not allowed.',
+    unauthorizedRevision: 'You are not authorized to submit a revision for this property.',
+    adminOnlyApproveRevision:
+      'Approving property revisions is restricted to platform admins.',
+    revisionMismatch: 'Revision does not match the specified property.',
+    revisionNotPending: 'This revision is not awaiting review.',
+  },
+} as const
+
 /**
  * Role changes require server-side administration.
  * - Users can NEVER change their own role.
@@ -112,20 +170,22 @@ export function canChangeUserRole(
   targetUserId: string,
   currentTargetRole: UserRole,
   nextRole: UserRole,
+  locale: Locale = 'ar',
 ): { allowed: boolean; reason?: string } {
+  const m = PERMISSION_MESSAGES[locale] || PERMISSION_MESSAGES.ar
   if (!actor || !isAccountActive(actor.account_status)) {
-    return { allowed: false, reason: 'الحساب غير نشط أو غير مصرح له.' }
+    return { allowed: false, reason: m.inactiveOrUnauthorized }
   }
   if (!isAdminRole(actor.role)) {
     return {
       allowed: false,
-      reason: 'لا يمكن للمستخدم تغيير دوره أو أدوار المستخدمين الآخرين.',
+      reason: m.cannotChangeRoles,
     }
   }
   if (actor.id === targetUserId) {
     return {
       allowed: false,
-      reason: 'لا يمكن للمسؤول تعديل دوره الشخصي مباشرة.',
+      reason: m.cannotEditOwnRole,
     }
   }
   if (
@@ -134,7 +194,7 @@ export function canChangeUserRole(
   ) {
     return {
       allowed: false,
-      reason: 'تعيين أو تعديل الصلاحيات الإدارية حصري للمسؤول الأعلى (super_admin).',
+      reason: m.superAdminOnlyRole,
     }
   }
   return { allowed: true }
@@ -157,15 +217,17 @@ export function canTransitionPropertyStatus(
   actor: AuthActor | null | undefined,
   property: Pick<Property, 'owner_id' | 'status'>,
   nextStatus: PropertyStatus,
+  locale: Locale = 'ar',
 ): { allowed: boolean; reason?: string } {
+  const m = PERMISSION_MESSAGES[locale] || PERMISSION_MESSAGES.ar
   if (!actor || !isAccountActive(actor.account_status)) {
-    return { allowed: false, reason: 'الحساب غير نشط.' }
+    return { allowed: false, reason: m.inactiveAccount }
   }
   if (isAdminRole(actor.role)) {
     return { allowed: true }
   }
   if (!canPublisherEditProperty(actor, property)) {
-    return { allowed: false, reason: 'لا تملك صلاحية تعديل هذا العقار.' }
+    return { allowed: false, reason: m.noEditProperty }
   }
   if (
     nextStatus === 'published' ||
@@ -176,7 +238,7 @@ export function canTransitionPropertyStatus(
   ) {
     return {
       allowed: false,
-      reason: 'نشر العقارات أو تغيير حالة المراجعة حصري لإدارة المنصة.',
+      reason: m.adminOnlyPublish,
     }
   }
   if (property.status === 'published') {
@@ -190,13 +252,13 @@ export function canTransitionPropertyStatus(
     }
     return {
       allowed: false,
-      reason: 'العقار المنشور لا يمكن تعديل حالته مباشرة؛ أرسل تعديلاً للمراجعة.',
+      reason: m.publishedRevisionRequired,
     }
   }
   if (nextStatus === 'draft' || nextStatus === 'pending_review' || nextStatus === 'archived') {
     return { allowed: true }
   }
-  return { allowed: false, reason: 'انتقال حالة العقار غير مسموح به.' }
+  return { allowed: false, reason: m.transitionNotAllowed }
 }
 
 /**
@@ -220,9 +282,11 @@ export function createPendingPropertyRevision(
   actor: AuthActor,
   property: Property,
   proposedChanges: Partial<Property>,
+  locale: Locale = 'ar',
 ): { property: Property; revision: PropertyRevision } {
+  const m = PERMISSION_MESSAGES[locale] || PERMISSION_MESSAGES.ar
   if (!canPublisherEditProperty(actor, property)) {
-    throw new Error('غير مصرح لك بتقديم تعديل على هذا العقار.')
+    throw new Error(m.unauthorizedRevision)
   }
   const now = new Date().toISOString()
   // Strip admin-only / immutable fields from publisher revision payloads
@@ -260,18 +324,20 @@ export function applyApprovedRevision(
   publishedProperty: Property,
   revision: PropertyRevision,
   reason = '',
+  locale: Locale = 'ar',
 ): { property: Property; revision: PropertyRevision } {
+  const m = PERMISSION_MESSAGES[locale] || PERMISSION_MESSAGES.ar
   if (!canModerateProperty(actor)) {
-    throw new Error('الموافقة على تعديلات العقارات حصرية لإدارة المنصة.')
+    throw new Error(m.adminOnlyApproveRevision)
   }
   if (revision.property_id !== publishedProperty.id) {
-    throw new Error('التعديل لا يطابق العقار المحدد.')
+    throw new Error(m.revisionMismatch)
   }
   if (
     revision.review_status !== 'pending_review' &&
     revision.review_status !== 'under_review'
   ) {
-    throw new Error('هذا التعديل ليس في انتظار المراجعة.')
+    throw new Error(m.revisionNotPending)
   }
 
   const now = new Date().toISOString()

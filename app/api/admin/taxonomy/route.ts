@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
 import { getAuthenticatedAdmin } from '@/lib/auth'
 import {
   CatalogReferenceError,
@@ -8,6 +9,7 @@ import {
   getAdminCatalog,
   updateTaxonomyItemAdmin,
 } from '@/lib/catalog-repository'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import { verifySameOrigin } from '@/lib/security'
 import { DatabaseConfigurationError } from '@/lib/supabase-server'
 import {
@@ -27,10 +29,11 @@ function parseKind(raw: unknown): TaxonomyKind | null {
   return VALID_KINDS.includes(val) ? val : null
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
@@ -49,21 +52,20 @@ export async function GET() {
       return NextResponse.json({ error: error.message }, { status: 503 })
     }
     console.error('GET /api/admin/taxonomy failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر تحميل تصنيفات العقارات.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.taxonomyLoadFailed }, { status: 500 })
   }
 }
 
 export async function POST(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
@@ -71,12 +73,12 @@ export async function POST(request: NextRequest) {
     const kind = parseKind(body.kind)
     if (!kind) {
       return NextResponse.json(
-        { error: 'نوع التصنيف (kind) غير صالح.' },
+        { error: msg.taxonomyKindInvalid },
         { status: 400 },
       )
     }
 
-    const validated = validateTaxonomyInput(kind, body, false)
+    const validated = validateTaxonomyInput(kind, body, false, locale)
     if (
       validated.error ||
       !validated.data ||
@@ -84,24 +86,29 @@ export async function POST(request: NextRequest) {
       !validated.data.name_ar
     ) {
       return NextResponse.json(
-        { error: validated.error || 'بيانات التصنيف غير صالحة.' },
+        { error: validated.error || msg.invalidPayload },
         { status: 400 },
       )
     }
 
-    const item = await createTaxonomyItemAdmin(kind, {
-      code: validated.data.code,
-      name_ar: validated.data.name_ar,
-      name_fr: validated.data.name_fr,
-      legacy_labels: validated.data.legacy_labels,
-      legacy_code: validated.data.legacy_code,
-      is_active: validated.data.is_active,
-      is_archived: validated.data.is_archived,
-      sort_order: validated.data.sort_order,
-    })
+    const item = await createTaxonomyItemAdmin(
+      kind,
+      {
+        code: validated.data.code,
+        name_ar: validated.data.name_ar,
+        name_fr: validated.data.name_fr,
+        name_en: validated.data.name_en,
+        legacy_labels: validated.data.legacy_labels,
+        legacy_code: validated.data.legacy_code,
+        is_active: validated.data.is_active,
+        is_archived: validated.data.is_archived,
+        sort_order: validated.data.sort_order,
+      },
+      locale,
+    )
 
     return NextResponse.json(
-      { item, kind, message: 'تمت إضافة التصنيف بنجاح.' },
+      { item, kind, message: msg.taxonomyAdded },
       { status: 201 },
     )
   } catch (error) {
@@ -112,21 +119,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 503 })
     }
     console.error('POST /api/admin/taxonomy failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر إضافة التصنيف.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.taxonomyAddFailed }, { status: 500 })
   }
 }
 
 export async function PATCH(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
@@ -135,28 +141,28 @@ export async function PATCH(request: NextRequest) {
     const id = sanitizeText(body.id, 100)
     if (!kind || !id) {
       return NextResponse.json(
-        { error: 'معرف التصنيف ونوعه مطلوبان للتحديث.' },
+        { error: msg.taxonomyIdsRequired },
         { status: 400 },
       )
     }
 
-    const validated = validateTaxonomyInput(kind, body, true)
+    const validated = validateTaxonomyInput(kind, body, true, locale)
     if (validated.error || !validated.data) {
       return NextResponse.json(
-        { error: validated.error || 'بيانات التحديث غير صالحة.' },
+        { error: validated.error || msg.invalidPayload },
         { status: 400 },
       )
     }
 
     const item = await updateTaxonomyItemAdmin(kind, id, validated.data)
     if (!item) {
-      return NextResponse.json({ error: 'التصنيف غير موجود.' }, { status: 404 })
+      return NextResponse.json({ error: msg.taxonomyNotFound }, { status: 404 })
     }
 
     return NextResponse.json({
       item,
       kind,
-      message: 'تم تحديث التصنيف بنجاح.',
+      message: msg.taxonomyUpdated,
     })
   } catch (error) {
     if (error instanceof CatalogValidationError) {
@@ -167,20 +173,22 @@ export async function PATCH(request: NextRequest) {
     }
     console.error('PATCH /api/admin/taxonomy failed:', error)
     return NextResponse.json(
-      { error: 'تعذر تحديث التصنيف.' },
+      { error: msg.taxonomyUpdateFailed },
       { status: 500 },
     )
   }
 }
 
 export async function DELETE(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
@@ -197,19 +205,19 @@ export async function DELETE(request: NextRequest) {
 
     if (!kind || !id) {
       return NextResponse.json(
-        { error: 'معرف التصنيف ونوعه مطلوبان للحذف.' },
+        { error: msg.taxonomyDeleteIdsRequired },
         { status: 400 },
       )
     }
 
-    const deleted = await deleteTaxonomyItemAdmin(kind, id)
+    const deleted = await deleteTaxonomyItemAdmin(kind, id, locale)
     if (!deleted) {
-      return NextResponse.json({ error: 'التصنيف غير موجود.' }, { status: 404 })
+      return NextResponse.json({ error: msg.taxonomyNotFound }, { status: 404 })
     }
 
     return NextResponse.json({
       deleted: true,
-      message: 'تم حذف التصنيف بنجاح.',
+      message: msg.taxonomyDeleted,
     })
   } catch (error) {
     if (error instanceof CatalogReferenceError) {
@@ -220,7 +228,7 @@ export async function DELETE(request: NextRequest) {
     }
     console.error('DELETE /api/admin/taxonomy failed:', error)
     return NextResponse.json(
-      { error: 'تعذر حذف التصنيف.' },
+      { error: msg.taxonomyDeleteFailed },
       { status: 500 },
     )
   }

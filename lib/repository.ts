@@ -3,11 +3,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import {
   buildDefaultCatalog,
+  canonicalizePropertyLocation,
   matchesPropertyTypeFilter,
   matchesTransactionFilter,
   resolveLocationAncestry,
 } from './catalog-defaults'
-import { getPublicCatalog } from './catalog-repository'
+import { getAdminCatalog, getPublicCatalog } from './catalog-repository'
 import { isValidCoordinatePair } from './geo'
 import {
   computeListingExpiryIso,
@@ -21,12 +22,17 @@ import {
   getSupabaseEnv,
   isBuildPhase,
 } from './supabase-server'
-import { slugifyArabicOrLatin } from './validation'
+import {
+  sanitizePropertyTranslations,
+  sanitizeSiteSettingsTranslations,
+  slugifyArabicOrLatin,
+} from './validation'
 import type {
   AdminDashboardStats,
   Inquiry,
   InquiryStatus,
   InquiryType,
+  Locale,
   LocationVisibility,
   MapPropertiesFilters,
   MapPropertiesResponse,
@@ -35,7 +41,9 @@ import type {
   Property,
   PropertySearchParams,
   PropertySpecifications,
+  PropertyTranslations,
   SiteSettings,
+  SiteSettingsTranslations,
   Testimonial,
 } from './types'
 
@@ -87,6 +95,28 @@ export class FavoritePropertyUnavailableError extends Error {
   }
 }
 
+export class PropertyLocationConflictError extends Error {
+  readonly status = 400
+  constructor(message: string) {
+    super(message)
+    this.name = 'PropertyLocationConflictError'
+  }
+}
+
+function isMissingTranslationsColumnError(
+  error: { code?: string; message?: string } | null,
+): boolean {
+  if (!error) return false
+  return (
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    Boolean(
+      error.message &&
+        /translations|column.*does not exist|schema cache/i.test(error.message),
+    )
+  )
+}
+
 const nowIso = () => new Date().toISOString()
 
 function escapePostgrestFilter(value: string): string {
@@ -107,6 +137,28 @@ function buildDefaultSettings(ts = nowIso()): SiteSettings {
     seo_title: 'NFAS IMMO | عقارات بنسليمان والمناطق الساحلية بالمغرب',
     seo_description:
       'اكتشف فلل، شقق، وأراضٍ للبيع والكراء في بنسليمان والمنصورية وبوزنيقة مع مواكبة عقارية واضحة عبر NFAS IMMO.',
+    translations: {
+      fr: {
+        agency_name: 'NFAS IMMO',
+        address: 'Benslimane, Région Casablanca-Settat, Maroc',
+        hero_title: 'Trouvez le bien qui vous correspond en toute confiance',
+        hero_subtitle:
+          'Nous accompagnons acheteurs, investisseurs et propriétaires à Benslimane, El Mansouria, Bouznika et Casablanca.',
+        seo_title: 'NFAS IMMO | Immobilier à Benslimane et sur la côte marocaine',
+        seo_description:
+          'Découvrez des villas, appartements et terrains à vendre et à louer à Benslimane, El Mansouria et Bouznika avec NFAS IMMO.',
+      },
+      en: {
+        agency_name: 'NFAS IMMO',
+        address: 'Benslimane, Casablanca-Settat Region, Morocco',
+        hero_title: 'Find the Right Property with Clarity and Confidence',
+        hero_subtitle:
+          'Supporting homebuyers, investors, and property owners across Benslimane, El Mansouria, Bouznika, and Casablanca.',
+        seo_title: 'NFAS IMMO | Real Estate in Benslimane & Coastal Morocco',
+        seo_description:
+          'Explore curated villas, apartments, and land for sale or rent in Benslimane, El Mansouria, and Bouznika with NFAS IMMO.',
+      },
+    },
     updated_at: ts,
   }
 }
@@ -186,6 +238,24 @@ function buildInitialLocalStore(): LocalStoreData {
           parking: true,
           legal_tenure: 'titre_foncier',
         },
+        translations: {
+          fr: {
+            title: 'Villa contemporaine avec jardin et piscine privée',
+            description:
+              'Annonce de démonstration : villa moderne à Benslimane offrant un agencement intérieur fonctionnel, une belle luminosité naturelle, un jardin arboré et une piscine privée à proximité des commodités.',
+            address: 'Benslimane, Région Casablanca-Settat',
+            features: ['Piscine privée', 'Jardin arboré', 'Garage', 'Lumière naturelle'],
+            amenities: ['Proche de la forêt', 'Quartier résidentiel calme', 'Proche des commodités'],
+          },
+          en: {
+            title: 'Contemporary Villa with Garden and Private Pool',
+            description:
+              'Demo listing: modern villa in Benslimane featuring a practical layout, abundant natural light, a landscaped garden, and a private swimming pool close to essential amenities.',
+            address: 'Benslimane, Casablanca-Settat Region',
+            features: ['Private pool', 'Landscaped garden', 'Garage', 'Natural light'],
+            amenities: ['Near the forest', 'Quiet residential area', 'Close to amenities'],
+          },
+        },
         images: ['/images/villa-benslimane.jpg', '/images/about-interior.jpg'],
         latitude: 33.6167,
         longitude: -7.1167,
@@ -233,6 +303,24 @@ function buildInitialLocalStore(): LocalStoreData {
           parking: true,
           legal_tenure: 'titre_foncier',
         },
+        translations: {
+          fr: {
+            title: 'Appartement lumineux vue mer à El Mansouria',
+            description:
+              'Annonce de démonstration : appartement lumineux proche de la côte à El Mansouria, comprenant une grande terrasse, un séjour ouvert et trois chambres avec finitions contemporaines.',
+            address: 'El Mansouria, Province de Benslimane',
+            features: ['Vue mer', 'Grande terrasse', 'Cuisine équipée', 'Ascenseur'],
+            amenities: ['Proche de la plage', 'Résidence sécurisée', 'Parking'],
+          },
+          en: {
+            title: 'Bright Sea-View Apartment in El Mansouria',
+            description:
+              'Demo listing: sunlit coastal apartment in El Mansouria offering a spacious terrace, an open living area, and three modern bedrooms suited for year-round living or coastal retreats.',
+            address: 'El Mansouria, Benslimane Province',
+            features: ['Sea view', 'Spacious balcony', 'Equipped kitchen', 'Elevator'],
+            amenities: ['Near the beach', 'Gated residence', 'Parking'],
+          },
+        },
         images: ['/images/apartment-mansouria.jpg'],
         latitude: 33.7436,
         longitude: -7.3025,
@@ -275,6 +363,24 @@ function buildInitialLocalStore(): LocalStoreData {
         amenities: ['قرب الطريق السيار', 'منطقة سكنية نامية'],
         specifications: {
           legal_tenure: 'titre_foncier',
+        },
+        translations: {
+          fr: {
+            title: 'Terrain résidentiel titré au calme à Bouznika',
+            description:
+              'Annonce de démonstration : parcelle résidentielle titrée dans un secteur paisible de Bouznika, avec accès par route goudronnée et connexion rapide aux axes principaux.',
+            address: 'Bouznika, Province de Benslimane',
+            features: ['Terrain titré', 'Route goudronnée', 'Façade ensoleillée'],
+            amenities: ["Proche de l'autoroute", 'Zone résidentielle en développement'],
+          },
+          en: {
+            title: 'Titled Residential Plot in a Quiet Area of Bouznika',
+            description:
+              'Demo listing: titled residential building plot in a quiet area of Bouznika, with paved road access and convenient connectivity to major highways.',
+            address: 'Bouznika, Benslimane Province',
+            features: ['Titled land', 'Paved road access', 'Sunny exposure'],
+            amenities: ['Near the highway', 'Growing residential area'],
+          },
         },
         images: ['/images/land-bouznika.jpg'],
         latitude: 33.7894,
@@ -414,6 +520,10 @@ function mapSupabaseProperty(row: Record<string, unknown>): Property {
       row.specifications && typeof row.specifications === 'object'
         ? (row.specifications as PropertySpecifications)
         : {},
+    translations:
+      row.translations && typeof row.translations === 'object'
+        ? (sanitizePropertyTranslations(row.translations) as PropertyTranslations)
+        : undefined,
     images: Array.isArray(row.images) ? row.images.map(String) : [],
     latitude:
       row.latitude !== null && row.latitude !== undefined
@@ -452,8 +562,12 @@ function applyPropertyFilters(
   const q = params.q?.trim().toLowerCase() || ''
   return items.filter((item) => {
     if (q) {
+      const frTitle = item.translations?.fr?.title || ''
+      const frDesc = item.translations?.fr?.description || ''
+      const enTitle = item.translations?.en?.title || ''
+      const enDesc = item.translations?.en?.description || ''
       const haystack =
-        `${item.title} ${item.description} ${item.city} ${item.neighborhood} ${item.property_type}`.toLowerCase()
+        `${item.title} ${item.description} ${frTitle} ${frDesc} ${enTitle} ${enDesc} ${item.city} ${item.neighborhood} ${item.property_type}`.toLowerCase()
       if (!haystack.includes(q)) return false
     }
     if (params.type && !matchesPropertyTypeFilter(item, params.type, propertyTypes)) {
@@ -1051,7 +1165,18 @@ export async function getSiteSettings(): Promise<SiteSettings> {
         .select('*')
         .eq('id', 1)
         .maybeSingle()
-      if (data) return data as SiteSettings
+      if (data) {
+        const raw = data as Record<string, unknown>
+        return {
+          ...(raw as unknown as SiteSettings),
+          translations:
+            raw.translations && typeof raw.translations === 'object'
+              ? (sanitizeSiteSettingsTranslations(
+                  raw.translations,
+                ) as SiteSettingsTranslations)
+              : undefined,
+        }
+      }
     }
     return buildDefaultSettings()
   }
@@ -1585,8 +1710,27 @@ async function cleanupLocalUploadedImages(
 
 export async function createPropertyAdmin(
   payload: Partial<Property>,
+  locale: Locale = 'ar',
 ): Promise<Property> {
   const mode = assertPersistenceReady()
+  const catalog = await getAdminCatalog()
+  const canonical = canonicalizePropertyLocation(
+    catalog.locations,
+    {
+      region_id: payload.region_id,
+      province_id: payload.province_id,
+      city_id: payload.city_id,
+      neighborhood_id: payload.neighborhood_id,
+      location_id: payload.location_id,
+      city: payload.city,
+      neighborhood: payload.neighborhood,
+    },
+    locale,
+  )
+  if (!canonical.valid) {
+    throw new PropertyLocationConflictError(canonical.error)
+  }
+
   const ts = nowIso()
   const slug = payload.slug || slugifyArabicOrLatin(payload.title || 'property')
   const isPublishing = payload.status === 'published'
@@ -1600,50 +1744,64 @@ export async function createPropertyAdmin(
       createSupabaseAdminClient() || (await createSupabaseServerClient())
     if (!client) throw new Error('تعذر الاتصال بقاعدة البيانات.')
 
-    const { data, error } = await client
+    const insertPayload: Record<string, unknown> = {
+      slug,
+      title: payload.title,
+      description: payload.description || '',
+      property_type: payload.property_type || 'فلل ومنازل',
+      property_type_code: payload.property_type_code ?? null,
+      property_usage_code: payload.property_usage_code ?? null,
+      transaction_type: payload.transaction_type || 'sale',
+      transaction_type_code:
+        payload.transaction_type_code ||
+        (payload.transaction_type === 'rent' ? 'long_term_rent' : 'sale'),
+      price: payload.price ?? 0,
+      currency: 'MAD',
+      city: canonical.city || payload.city || 'بنسليمان',
+      neighborhood: canonical.neighborhood,
+      address: payload.address || '',
+      location_id: canonical.location_id,
+      region_id: canonical.region_id,
+      province_id: canonical.province_id,
+      city_id: canonical.city_id,
+      neighborhood_id: canonical.neighborhood_id,
+      location_visibility: payload.location_visibility || 'exact',
+      surface_area: payload.surface_area ?? 0,
+      bedrooms: payload.bedrooms ?? 0,
+      bathrooms: payload.bathrooms ?? 0,
+      features: payload.features || [],
+      amenities: payload.amenities || [],
+      specifications: payload.specifications || {},
+      translations: payload.translations || {},
+      images: payload.images || [],
+      latitude: payload.latitude ?? null,
+      longitude: payload.longitude ?? null,
+      status: payload.status || 'draft',
+      owner_id: payload.owner_id ?? null,
+      publisher_role: payload.publisher_role || 'admin',
+      published_at: publishedAt,
+      expires_at: expiresAt,
+      is_demo: payload.is_demo ?? false,
+      featured: payload.featured ?? false,
+      verified: payload.verified ?? false,
+    }
+
+    let { data, error } = await client
       .from('properties')
-      .insert({
-        slug,
-        title: payload.title,
-        description: payload.description || '',
-        property_type: payload.property_type || 'فلل ومنازل',
-        property_type_code: payload.property_type_code ?? null,
-        property_usage_code: payload.property_usage_code ?? null,
-        transaction_type: payload.transaction_type || 'sale',
-        transaction_type_code:
-          payload.transaction_type_code ||
-          (payload.transaction_type === 'rent' ? 'long_term_rent' : 'sale'),
-        price: payload.price ?? 0,
-        currency: 'MAD',
-        city: payload.city || 'بنسليمان',
-        neighborhood: payload.neighborhood || '',
-        address: payload.address || '',
-        location_id: payload.location_id ?? null,
-        region_id: payload.region_id ?? null,
-        province_id: payload.province_id ?? null,
-        city_id: payload.city_id ?? null,
-        neighborhood_id: payload.neighborhood_id ?? null,
-        location_visibility: payload.location_visibility || 'exact',
-        surface_area: payload.surface_area ?? 0,
-        bedrooms: payload.bedrooms ?? 0,
-        bathrooms: payload.bathrooms ?? 0,
-        features: payload.features || [],
-        amenities: payload.amenities || [],
-        specifications: payload.specifications || {},
-        images: payload.images || [],
-        latitude: payload.latitude ?? null,
-        longitude: payload.longitude ?? null,
-        status: payload.status || 'draft',
-        owner_id: payload.owner_id ?? null,
-        publisher_role: payload.publisher_role || 'admin',
-        published_at: publishedAt,
-        expires_at: expiresAt,
-        is_demo: payload.is_demo ?? false,
-        featured: payload.featured ?? false,
-        verified: payload.verified ?? false,
-      })
+      .insert(insertPayload)
       .select('*')
       .single()
+
+    if (error && isMissingTranslationsColumnError(error)) {
+      delete insertPayload.translations
+      const retry = await client
+        .from('properties')
+        .insert(insertPayload)
+        .select('*')
+        .single()
+      data = retry.data
+      error = retry.error
+    }
 
     if (error) {
       throw new Error(error.message)
@@ -1673,14 +1831,14 @@ export async function createPropertyAdmin(
       (payload.transaction_type === 'rent' ? 'long_term_rent' : 'sale'),
     price: payload.price ?? 0,
     currency: 'MAD',
-    city: payload.city || 'بنسليمان',
-    neighborhood: payload.neighborhood || '',
+    city: canonical.city || payload.city || 'بنسليمان',
+    neighborhood: canonical.neighborhood,
     address: payload.address || '',
-    location_id: payload.location_id ?? null,
-    region_id: payload.region_id ?? null,
-    province_id: payload.province_id ?? null,
-    city_id: payload.city_id ?? null,
-    neighborhood_id: payload.neighborhood_id ?? null,
+    location_id: canonical.location_id,
+    region_id: canonical.region_id,
+    province_id: canonical.province_id,
+    city_id: canonical.city_id,
+    neighborhood_id: canonical.neighborhood_id,
     location_visibility: payload.location_visibility || 'exact',
     surface_area: payload.surface_area ?? 0,
     bedrooms: payload.bedrooms ?? 0,
@@ -1688,6 +1846,7 @@ export async function createPropertyAdmin(
     features: payload.features || [],
     amenities: payload.amenities || [],
     specifications: payload.specifications || {},
+    translations: payload.translations || {},
     images: payload.images || [],
     latitude: payload.latitude ?? null,
     longitude: payload.longitude ?? null,
@@ -1711,6 +1870,7 @@ export async function createPropertyAdmin(
 export async function updatePropertyAdmin(
   id: string,
   payload: Partial<Property>,
+  locale: Locale = 'ar',
 ): Promise<Property | null> {
   const mode = assertPersistenceReady()
   const ts = nowIso()
@@ -1725,17 +1885,92 @@ export async function updatePropertyAdmin(
     }
   }
 
+  const touchesLocation =
+    payload.region_id !== undefined ||
+    payload.province_id !== undefined ||
+    payload.city_id !== undefined ||
+    payload.neighborhood_id !== undefined ||
+    payload.location_id !== undefined ||
+    payload.city !== undefined ||
+    payload.neighborhood !== undefined
+
   if (mode === 'supabase') {
     const client =
       createSupabaseAdminClient() || (await createSupabaseServerClient())
     if (!client) throw new Error('تعذر الاتصال بقاعدة البيانات.')
 
-    const { data, error } = await client
+    if (touchesLocation) {
+      const [{ data: existingRow }, catalog] = await Promise.all([
+        client
+          .from('properties')
+          .select('region_id, province_id, city_id, neighborhood_id, location_id, city, neighborhood')
+          .eq('id', id)
+          .maybeSingle(),
+        getAdminCatalog(),
+      ])
+      if (!existingRow) return null
+      const canonical = canonicalizePropertyLocation(
+        catalog.locations,
+        {
+          region_id:
+            payload.region_id !== undefined ? payload.region_id : existingRow.region_id,
+          province_id:
+            payload.province_id !== undefined
+              ? payload.province_id
+              : existingRow.province_id,
+          city_id:
+            payload.city_id !== undefined ? payload.city_id : existingRow.city_id,
+          neighborhood_id:
+            payload.neighborhood_id !== undefined
+              ? payload.neighborhood_id
+              : existingRow.neighborhood_id,
+          location_id:
+            payload.location_id !== undefined
+              ? payload.location_id
+              : existingRow.location_id,
+          city: payload.city !== undefined ? payload.city : existingRow.city,
+          neighborhood:
+            payload.neighborhood !== undefined
+              ? payload.neighborhood
+              : existingRow.neighborhood,
+        },
+        locale,
+      )
+      if (!canonical.valid) {
+        throw new PropertyLocationConflictError(canonical.error)
+      }
+      enrichedPayload.region_id = canonical.region_id
+      enrichedPayload.province_id = canonical.province_id
+      enrichedPayload.city_id = canonical.city_id
+      enrichedPayload.neighborhood_id = canonical.neighborhood_id
+      enrichedPayload.location_id = canonical.location_id
+      enrichedPayload.city = canonical.city
+      enrichedPayload.neighborhood = canonical.neighborhood
+    }
+
+    const updatePayload: Record<string, unknown> = {
+      ...enrichedPayload,
+      updated_at: ts,
+    }
+    let { data, error } = await client
       .from('properties')
-      .update({ ...enrichedPayload, updated_at: ts })
+      .update(updatePayload)
       .eq('id', id)
       .select('*')
       .maybeSingle()
+
+    if (error && isMissingTranslationsColumnError(error) && 'translations' in updatePayload) {
+      delete updatePayload.translations
+      const retry = await client
+        .from('properties')
+        .update(updatePayload)
+        .eq('id', id)
+        .select('*')
+        .maybeSingle()
+      data = retry.data
+      error = retry.error
+    }
+
     if (error) throw new Error(error.message)
     if (!data) return null
     const updatedProp = mapSupabaseProperty(data as Record<string, unknown>)
@@ -1753,6 +1988,49 @@ export async function updatePropertyAdmin(
   const store = await readLocalStore()
   const idx = store.properties.findIndex((p) => p.id === id)
   if (idx === -1) return null
+
+  if (touchesLocation) {
+    const existing = store.properties[idx]
+    const catalog = await getAdminCatalog()
+    const canonical = canonicalizePropertyLocation(
+      catalog.locations,
+      {
+        region_id:
+          payload.region_id !== undefined ? payload.region_id : existing.region_id,
+        province_id:
+          payload.province_id !== undefined
+            ? payload.province_id
+            : existing.province_id,
+        city_id:
+          payload.city_id !== undefined ? payload.city_id : existing.city_id,
+        neighborhood_id:
+          payload.neighborhood_id !== undefined
+            ? payload.neighborhood_id
+            : existing.neighborhood_id,
+        location_id:
+          payload.location_id !== undefined
+            ? payload.location_id
+            : existing.location_id,
+        city: payload.city !== undefined ? payload.city : existing.city,
+        neighborhood:
+          payload.neighborhood !== undefined
+            ? payload.neighborhood
+            : existing.neighborhood,
+      },
+      locale,
+    )
+    if (!canonical.valid) {
+      throw new PropertyLocationConflictError(canonical.error)
+    }
+    enrichedPayload.region_id = canonical.region_id
+    enrichedPayload.province_id = canonical.province_id
+    enrichedPayload.city_id = canonical.city_id
+    enrichedPayload.neighborhood_id = canonical.neighborhood_id
+    enrichedPayload.location_id = canonical.location_id
+    enrichedPayload.city = canonical.city
+    enrichedPayload.neighborhood = canonical.neighborhood
+  }
+
   const updated: Property = {
     ...store.properties[idx],
     ...enrichedPayload,
@@ -1940,14 +2218,32 @@ export async function updateSiteSettingsAdmin(
       createSupabaseAdminClient() || (await createSupabaseServerClient())
     if (!client) throw new Error('تعذر الاتصال بقاعدة البيانات.')
 
-    const { data, error } = await client
+    const upsertPayload: Record<string, unknown> = {
+      id: 1,
+      ...partial,
+      updated_at: nowIso(),
+    }
+    let { data, error } = await client
       .from('site_settings')
-      .upsert(
-        { id: 1, ...partial, updated_at: nowIso() },
-        { onConflict: 'id' },
-      )
+      .upsert(upsertPayload, { onConflict: 'id' })
       .select('*')
       .single()
+
+    if (
+      error &&
+      isMissingTranslationsColumnError(error) &&
+      'translations' in upsertPayload
+    ) {
+      delete upsertPayload.translations
+      const retry = await client
+        .from('site_settings')
+        .upsert(upsertPayload, { onConflict: 'id' })
+        .select('*')
+        .single()
+      data = retry.data
+      error = retry.error
+    }
+
     if (error) throw new Error(error.message)
     return data as SiteSettings
   }

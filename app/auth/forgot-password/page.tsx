@@ -3,8 +3,11 @@
 import { useState, type FormEvent } from 'react'
 import { CheckCircle2, Mail } from 'lucide-react'
 import { AuthCardLayout } from '@/components/auth/AuthCardLayout'
+import { usePlatform } from '@/components/PlatformProvider'
+import { LOCALE_HEADER_NAME } from '@/lib/i18n'
 
 export default function ForgotPasswordPage() {
+  const { locale, t } = usePlatform()
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -19,20 +22,20 @@ export default function ForgotPasswordPage() {
     try {
       const res = await fetch('/api/auth/forgot-password', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [LOCALE_HEADER_NAME]: locale,
+        },
         body: JSON.stringify({ email }),
       })
       const data = (await res.json()) as { message?: string; error?: string }
       if (!res.ok) {
-        setError(data.error || 'تعذر إرسال رابط استعادة كلمة المرور.')
+        setError(data.error || t.auth.forgotErrorDefault)
       } else {
-        setSuccess(
-          data.message ||
-            'إذا كان البريد مسجلاً لدينا، فقد أرسلنا رابط إعادة تعيين كلمة المرور.',
-        )
+        setSuccess(data.message || t.auth.forgotSuccessDefault)
       }
     } catch {
-      setError('حدث خطأ في الاتصال بالخادم. يرجى المحاولة لاحقاً.')
+      setError(t.common.connectionError)
     } finally {
       setLoading(false)
     }
@@ -40,17 +43,17 @@ export default function ForgotPasswordPage() {
 
   return (
     <AuthCardLayout
-      title="استعادة كلمة المرور"
-      subtitle="أدخل بريدك الإلكتروني وسنرسل لك رابطاً آمناً لإعادة تعيين كلمة المرور."
+      title={t.auth.forgotTitle}
+      subtitle={t.auth.forgotSubtitle}
       footerLink={{
-        text: 'تذكرت كلمة المرور؟',
-        linkLabel: 'العودة لتسجيل الدخول',
+        text: t.auth.forgotRememberedText,
+        linkLabel: t.auth.backToLoginLink,
         href: '/auth/login',
       }}
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
-          <span>البريد الإلكتروني *</span>
+          <span>{t.auth.emailLabel}</span>
           <input
             type="email"
             required
@@ -58,8 +61,8 @@ export default function ForgotPasswordPage() {
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@example.com"
-            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+            placeholder={t.auth.emailPlaceholder}
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
           />
         </label>
 
@@ -88,7 +91,7 @@ export default function ForgotPasswordPage() {
           className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#123D32] px-6 py-3.5 text-sm font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60 transition-colors"
         >
           <Mail className="size-4 text-[#C6A052]" />
-          <span>{loading ? 'جاري الإرسال...' : 'إرسال رابط إعادة التعيين'}</span>
+          <span>{loading ? t.auth.sendingReset : t.auth.sendResetBtn}</span>
         </button>
       </form>
     </AuthCardLayout>

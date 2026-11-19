@@ -2,6 +2,10 @@ import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {
+  DEFAULT_LOCATION_EN_BY_CODE,
+  DEFAULT_PROPERTY_TYPE_EN_BY_CODE,
+  DEFAULT_PROPERTY_USAGE_EN_BY_CODE,
+  DEFAULT_TRANSACTION_TYPE_EN_BY_CODE,
   buildDefaultCatalog,
   filterActiveCatalog,
 } from './catalog-defaults'
@@ -13,6 +17,7 @@ import {
 } from './supabase-server'
 import type {
   DynamicCatalogData,
+  Locale,
   LocationNode,
   LocationType,
   Property,
@@ -56,28 +61,57 @@ interface RawLocalStore {
 
 const nowIso = () => new Date().toISOString()
 
+function isMissingColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false
+  return (
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    Boolean(error.message && /name_en|column.*does not exist|schema cache/i.test(error.message))
+  )
+}
+
 function hydrateStoreCatalog(store: RawLocalStore): StoreCatalogSection {
   const defaults = buildDefaultCatalog('local-demo')
+  const rawLocations =
+    Array.isArray(store.catalog?.locations) && store.catalog.locations.length > 0
+      ? store.catalog.locations
+      : defaults.locations
+  const rawTypes =
+    Array.isArray(store.catalog?.propertyTypes) &&
+    store.catalog.propertyTypes.length > 0
+      ? store.catalog.propertyTypes
+      : defaults.propertyTypes
+  const rawUsages =
+    Array.isArray(store.catalog?.propertyUsages) &&
+    store.catalog.propertyUsages.length > 0
+      ? store.catalog.propertyUsages
+      : defaults.propertyUsages
+  const rawTx =
+    Array.isArray(store.catalog?.transactionTypes) &&
+    store.catalog.transactionTypes.length > 0
+      ? store.catalog.transactionTypes
+      : defaults.transactionTypes
+
   return {
-    locations:
-      Array.isArray(store.catalog?.locations) && store.catalog.locations.length > 0
-        ? store.catalog.locations
-        : defaults.locations,
-    propertyTypes:
-      Array.isArray(store.catalog?.propertyTypes) &&
-      store.catalog.propertyTypes.length > 0
-        ? store.catalog.propertyTypes
-        : defaults.propertyTypes,
-    propertyUsages:
-      Array.isArray(store.catalog?.propertyUsages) &&
-      store.catalog.propertyUsages.length > 0
-        ? store.catalog.propertyUsages
-        : defaults.propertyUsages,
-    transactionTypes:
-      Array.isArray(store.catalog?.transactionTypes) &&
-      store.catalog.transactionTypes.length > 0
-        ? store.catalog.transactionTypes
-        : defaults.transactionTypes,
+    locations: rawLocations.map((loc) => ({
+      ...loc,
+      name_en:
+        loc.name_en ||
+        (loc.code ? DEFAULT_LOCATION_EN_BY_CODE[loc.code] : undefined) ||
+        '',
+    })),
+    propertyTypes: rawTypes.map((pt) => ({
+      ...pt,
+      name_en: pt.name_en || DEFAULT_PROPERTY_TYPE_EN_BY_CODE[pt.code] || '',
+    })),
+    propertyUsages: rawUsages.map((pu) => ({
+      ...pu,
+      name_en: pu.name_en || DEFAULT_PROPERTY_USAGE_EN_BY_CODE[pu.code] || '',
+    })),
+    transactionTypes: rawTx.map((tx) => ({
+      ...tx,
+      name_en: tx.name_en || DEFAULT_TRANSACTION_TYPE_EN_BY_CODE[tx.code] || '',
+    })),
   }
 }
 
@@ -95,58 +129,131 @@ async function writeStoreRaw(store: RawLocalStore): Promise<void> {
   await fs.writeFile(STORE_PATH, JSON.stringify(store, null, 2), 'utf8')
 }
 
+const CATALOG_ERR_TEXT = {
+  ar: {
+    selfParent: 'لا يمكن ربط الموقع الجغرافي بنفسه كمستوى أب.',
+    regionNoParent: 'الجهة (Region) هي أعلى مستوى جغرافي ولا تقبل أباً.',
+    missingParent: 'يرجى اختيار المستوى الجغرافي الأب لهذا الموقع.',
+    parentNotFound: 'المستوى الجغرافي الأب المحدد غير موجود.',
+    provinceNeedsRegion: 'الإقليم أو العمالة يجب أن ينتمي إلى جهة (Region).',
+    cityNeedsProvinceOrRegion: 'المدينة أو الجماعة يجب أن تنتمي إلى إقليم/عمالة أو جهة.',
+    neighborhoodNeedsCity: 'الحي أو المنطقة يجب أن ينتمي إلى مدينة/جماعة.',
+    slugTaken: 'المعرف اللطيف (slug) مستخدم مسبقاً لموقع آخر.',
+    deleteLocHasChildren:
+      'لا يمكن حذف هذا الموقع الجغرافي لأنه يحتوي على مواقع فرعية مرتبطة به. يمكنك تعطيله أو أرشفته بدلاً من ذلك.',
+    deleteLocHasProperties:
+      'لا يمكن حذف هذا الموقع الجغرافي لأنه مرتبط بعقارات قائمة. يرجى تعطيله أو أرشفته للحفاظ على سلامة البيانات.',
+    deleteLocConstraint:
+      'لا يمكن حذف موقع مستخدم في إعلانات أو ملفات قائمة. قم بتعطيله أو أرشفته.',
+    codeTaken: (code: string) => `الرمز البرمجي "${code}" مستخدم مسبقاً في هذا التصنيف.`,
+    deleteTaxHasProps:
+      'لا يمكن حذف هذا التصنيف لأنه مرتبط بعقارات موجودة. يمكنك تعطيله أو أرشفته للحفاظ على البيانات التاريخية.',
+    deleteTaxConstraint:
+      'لا يمكن حذف هذا التصنيف لأنه مستخدم في عقارات قائمة. قم بتعطيله أو أرشفته بدلاً من ذلك.',
+  },
+  fr: {
+    selfParent: 'Un lieu ne peut pas être son propre parent.',
+    regionNoParent: 'Une région est le niveau supérieur et ne peut pas avoir de parent.',
+    missingParent: 'Veuillez sélectionner le lieu parent.',
+    parentNotFound: 'Le lieu parent sélectionné est introuvable.',
+    provinceNeedsRegion: 'Une province ou préfecture doit appartenir à une région.',
+    cityNeedsProvinceOrRegion:
+      'Une ville ou commune doit appartenir à une province/préfecture ou une région.',
+    neighborhoodNeedsCity: 'Un quartier doit appartenir à une ville/commune.',
+    slugTaken: 'Ce slug est déjà utilisé par un autre lieu.',
+    deleteLocHasChildren:
+      'Impossible de supprimer ce lieu car il contient des sous-lieux. Vous pouvez le désactiver ou l’archiver.',
+    deleteLocHasProperties:
+      'Impossible de supprimer ce lieu car il est lié à des biens existants. Veuillez le désactiver ou l’archiver.',
+    deleteLocConstraint:
+      'Impossible de supprimer un lieu utilisé par des annonces. Désactivez-le ou archivez-le.',
+    codeTaken: (code: string) => `Le code "${code}" est déjà utilisé dans cette catégorie.`,
+    deleteTaxHasProps:
+      'Impossible de supprimer cette catégorie car elle est liée à des biens existants. Vous pouvez la désactiver ou l’archiver.',
+    deleteTaxConstraint:
+      'Impossible de supprimer cette catégorie car elle est utilisée par des annonces. Veuillez la désactiver ou l’archiver.',
+  },
+  en: {
+    selfParent: 'A location cannot be its own parent.',
+    regionNoParent: 'A region is the top level and cannot have a parent.',
+    missingParent: 'Please select a parent location.',
+    parentNotFound: 'Selected parent location does not exist.',
+    provinceNeedsRegion: 'A province or prefecture must belong to a region.',
+    cityNeedsProvinceOrRegion:
+      'A city or commune must belong to a province/prefecture or region.',
+    neighborhoodNeedsCity: 'A neighborhood must belong to a city/commune.',
+    slugTaken: 'This slug is already used by another location.',
+    deleteLocHasChildren:
+      'Cannot delete this location because it has child locations. You can disable or archive it instead.',
+    deleteLocHasProperties:
+      'Cannot delete this location because it is linked to existing properties. Disable or archive it to preserve data integrity.',
+    deleteLocConstraint:
+      'Cannot delete a location referenced by existing listings. Disable or archive it instead.',
+    codeTaken: (code: string) => `Code "${code}" is already used in this category.`,
+    deleteTaxHasProps:
+      'Cannot delete this category because it is linked to existing properties. Disable or archive it instead.',
+    deleteTaxConstraint:
+      'Cannot delete this category because it is used by existing properties. Disable or archive it instead.',
+  },
+} as const
+
 export function validateLocationParentRelationship(
   locationType: LocationType,
   parentId: string | null | undefined,
   allLocations: LocationNode[],
   selfId?: string,
+  locale: Locale = 'ar',
 ): string | null {
+  const m = CATALOG_ERR_TEXT[locale] || CATALOG_ERR_TEXT.ar
   if (selfId && parentId && selfId === parentId) {
-    return 'لا يمكن ربط الموقع الجغرافي بنفسه كمستوى أب.'
+    return m.selfParent
   }
 
   if (locationType === 'region') {
     if (parentId) {
-      return 'الجهة (Region) هي أعلى مستوى جغرافي ولا تقبل أباً.'
+      return m.regionNoParent
     }
     return null
   }
 
   if (!parentId) {
-    return 'يرجى اختيار المستوى الجغرافي الأب لهذا الموقع.'
+    return m.missingParent
   }
 
   const parent = allLocations.find((l) => l.id === parentId)
   if (!parent) {
-    return 'المستوى الجغرافي الأب المحدد غير موجود.'
+    return m.parentNotFound
   }
 
   if (locationType === 'province_prefecture' && parent.location_type !== 'region') {
-    return 'الإقليم أو العمالة يجب أن ينتمي إلى جهة (Region).'
+    return m.provinceNeedsRegion
   }
   if (
     locationType === 'city_commune' &&
     parent.location_type !== 'province_prefecture' &&
     parent.location_type !== 'region'
   ) {
-    return 'المدينة أو الجماعة يجب أن تنتمي إلى إقليم/عمالة أو جهة.'
+    return m.cityNeedsProvinceOrRegion
   }
   if (locationType === 'neighborhood' && parent.location_type !== 'city_commune') {
-    return 'الحي أو المنطقة يجب أن ينتمي إلى مدينة/جماعة.'
+    return m.neighborhoodNeedsCity
   }
 
   return null
 }
 
 function mapSupabaseLocation(row: Record<string, unknown>): LocationNode {
+  const code = String(row.code ?? '')
+  const rawEn = row.name_en ? String(row.name_en) : ''
   return {
     id: String(row.id),
     parent_id: row.parent_id ? String(row.parent_id) : null,
     location_type: row.location_type as LocationType,
     name_ar: String(row.name_ar ?? ''),
     name_fr: String(row.name_fr ?? ''),
+    name_en: rawEn || (code ? DEFAULT_LOCATION_EN_BY_CODE[code] || '' : ''),
     slug: String(row.slug ?? ''),
-    code: String(row.code ?? ''),
+    code,
     country_code: String(row.country_code ?? 'MA'),
     is_active: Boolean(row.is_active),
     is_archived: Boolean(row.is_archived),
@@ -165,11 +272,14 @@ function mapSupabaseLocation(row: Record<string, unknown>): LocationNode {
 }
 
 function mapSupabasePropertyType(row: Record<string, unknown>): PropertyTypeOption {
+  const code = String(row.code ?? '')
+  const rawEn = row.name_en ? String(row.name_en) : ''
   return {
     id: String(row.id),
-    code: String(row.code ?? ''),
+    code,
     name_ar: String(row.name_ar ?? ''),
     name_fr: String(row.name_fr ?? ''),
+    name_en: rawEn || DEFAULT_PROPERTY_TYPE_EN_BY_CODE[code] || '',
     legacy_labels: Array.isArray(row.legacy_labels)
       ? row.legacy_labels.map(String)
       : [],
@@ -182,11 +292,14 @@ function mapSupabasePropertyType(row: Record<string, unknown>): PropertyTypeOpti
 }
 
 function mapSupabasePropertyUsage(row: Record<string, unknown>): PropertyUsageOption {
+  const code = String(row.code ?? '')
+  const rawEn = row.name_en ? String(row.name_en) : ''
   return {
     id: String(row.id),
-    code: String(row.code ?? ''),
+    code,
     name_ar: String(row.name_ar ?? ''),
     name_fr: String(row.name_fr ?? ''),
+    name_en: rawEn || DEFAULT_PROPERTY_USAGE_EN_BY_CODE[code] || '',
     is_active: Boolean(row.is_active),
     is_archived: Boolean(row.is_archived),
     sort_order: Number(row.sort_order ?? 100),
@@ -198,11 +311,14 @@ function mapSupabasePropertyUsage(row: Record<string, unknown>): PropertyUsageOp
 function mapSupabaseTransactionType(
   row: Record<string, unknown>,
 ): TransactionTypeOption {
+  const code = String(row.code ?? '')
+  const rawEn = row.name_en ? String(row.name_en) : ''
   return {
     id: String(row.id),
-    code: String(row.code ?? ''),
+    code,
     name_ar: String(row.name_ar ?? ''),
     name_fr: String(row.name_fr ?? ''),
+    name_en: rawEn || DEFAULT_TRANSACTION_TYPE_EN_BY_CODE[code] || '',
     legacy_code: String(row.legacy_code ?? 'sale'),
     is_active: Boolean(row.is_active),
     is_archived: Boolean(row.is_archived),
@@ -360,7 +476,9 @@ export async function getPublicCatalog(): Promise<DynamicCatalogData> {
 
 export async function createLocationAdmin(
   input: Partial<LocationNode>,
+  locale: Locale = 'ar',
 ): Promise<LocationNode> {
+  const m = CATALOG_ERR_TEXT[locale] || CATALOG_ERR_TEXT.ar
   const mode = assertPersistenceReady()
   const catalog = await getAdminCatalog()
   const locType = input.location_type as LocationType
@@ -368,6 +486,8 @@ export async function createLocationAdmin(
     locType,
     input.parent_id ?? null,
     catalog.locations,
+    undefined,
+    locale,
   )
   if (hierarchyError) {
     throw new CatalogValidationError(hierarchyError)
@@ -375,9 +495,7 @@ export async function createLocationAdmin(
 
   const slug = input.slug || `loc-${Date.now().toString(36)}`
   if (catalog.locations.some((l) => l.slug === slug)) {
-    throw new CatalogValidationError(
-      'المعرف اللطيف (slug) مستخدم مسبقاً لموقع آخر.',
-    )
+    throw new CatalogValidationError(m.slugTaken)
   }
 
   if (mode === 'supabase') {
@@ -385,24 +503,38 @@ export async function createLocationAdmin(
       createSupabaseAdminClient() || (await createSupabaseServerClient())
     if (!client) throw new Error('تعذر الاتصال بقاعدة البيانات.')
 
-    const { data, error } = await client
+    const insertPayload: Record<string, unknown> = {
+      parent_id: input.parent_id ?? null,
+      location_type: locType,
+      name_ar: input.name_ar,
+      name_fr: input.name_fr || '',
+      name_en: input.name_en || '',
+      slug,
+      code: input.code || '',
+      country_code: 'MA',
+      is_active: input.is_active ?? true,
+      is_archived: input.is_archived ?? false,
+      sort_order: input.sort_order ?? 100,
+      latitude: input.latitude ?? null,
+      longitude: input.longitude ?? null,
+    }
+
+    let { data, error } = await client
       .from('locations')
-      .insert({
-        parent_id: input.parent_id ?? null,
-        location_type: locType,
-        name_ar: input.name_ar,
-        name_fr: input.name_fr || '',
-        slug,
-        code: input.code || '',
-        country_code: 'MA',
-        is_active: input.is_active ?? true,
-        is_archived: input.is_archived ?? false,
-        sort_order: input.sort_order ?? 100,
-        latitude: input.latitude ?? null,
-        longitude: input.longitude ?? null,
-      })
+      .insert(insertPayload)
       .select('*')
       .single()
+
+    if (error && isMissingColumnError(error)) {
+      delete insertPayload.name_en
+      const retry = await client
+        .from('locations')
+        .insert(insertPayload)
+        .select('*')
+        .single()
+      data = retry.data
+      error = retry.error
+    }
 
     if (error) {
       throw new CatalogValidationError(error.message)
@@ -419,6 +551,7 @@ export async function createLocationAdmin(
     location_type: locType,
     name_ar: input.name_ar || '',
     name_fr: input.name_fr || '',
+    name_en: input.name_en || '',
     slug,
     code: input.code || '',
     country_code: 'MA',
@@ -439,7 +572,9 @@ export async function createLocationAdmin(
 export async function updateLocationAdmin(
   id: string,
   patch: Partial<LocationNode>,
+  locale: Locale = 'ar',
 ): Promise<LocationNode | null> {
+  const m = CATALOG_ERR_TEXT[locale] || CATALOG_ERR_TEXT.ar
   const mode = assertPersistenceReady()
   const catalog = await getAdminCatalog()
   const existing = catalog.locations.find((l) => l.id === id)
@@ -453,6 +588,7 @@ export async function updateLocationAdmin(
     nextParent,
     catalog.locations,
     id,
+    locale,
   )
   if (hierarchyError) {
     throw new CatalogValidationError(hierarchyError)
@@ -462,9 +598,7 @@ export async function updateLocationAdmin(
     patch.slug &&
     catalog.locations.some((l) => l.id !== id && l.slug === patch.slug)
   ) {
-    throw new CatalogValidationError(
-      'المعرف اللطيف (slug) مستخدم مسبقاً لموقع آخر.',
-    )
+    throw new CatalogValidationError(m.slugTaken)
   }
 
   if (mode === 'supabase') {
@@ -478,6 +612,7 @@ export async function updateLocationAdmin(
       updatePayload.location_type = patch.location_type
     if (patch.name_ar !== undefined) updatePayload.name_ar = patch.name_ar
     if (patch.name_fr !== undefined) updatePayload.name_fr = patch.name_fr
+    if (patch.name_en !== undefined) updatePayload.name_en = patch.name_en
     if (patch.slug !== undefined) updatePayload.slug = patch.slug
     if (patch.code !== undefined) updatePayload.code = patch.code
     if (patch.is_active !== undefined) updatePayload.is_active = patch.is_active
@@ -488,12 +623,24 @@ export async function updateLocationAdmin(
     if (patch.latitude !== undefined) updatePayload.latitude = patch.latitude
     if (patch.longitude !== undefined) updatePayload.longitude = patch.longitude
 
-    const { data, error } = await client
+    let { data, error } = await client
       .from('locations')
       .update(updatePayload)
       .eq('id', id)
       .select('*')
       .maybeSingle()
+
+    if (error && isMissingColumnError(error) && 'name_en' in updatePayload) {
+      delete updatePayload.name_en
+      const retry = await client
+        .from('locations')
+        .update(updatePayload)
+        .eq('id', id)
+        .select('*')
+        .maybeSingle()
+      data = retry.data
+      error = retry.error
+    }
 
     if (error) {
       throw new CatalogValidationError(error.message)
@@ -516,7 +663,11 @@ export async function updateLocationAdmin(
   return section.locations[idx]
 }
 
-export async function deleteLocationAdmin(id: string): Promise<boolean> {
+export async function deleteLocationAdmin(
+  id: string,
+  locale: Locale = 'ar',
+): Promise<boolean> {
+  const m = CATALOG_ERR_TEXT[locale] || CATALOG_ERR_TEXT.ar
   const mode = assertPersistenceReady()
 
   if (mode === 'supabase') {
@@ -538,22 +689,16 @@ export async function deleteLocationAdmin(id: string): Promise<boolean> {
     ])
 
     if ((childCount ?? 0) > 0) {
-      throw new CatalogReferenceError(
-        'لا يمكن حذف هذا الموقع الجغرافي لأنه يحتوي على مواقع فرعية مرتبطة به. يمكنك تعطيله أو أرشفته بدلاً من ذلك.',
-      )
+      throw new CatalogReferenceError(m.deleteLocHasChildren)
     }
     if ((propCount ?? 0) > 0) {
-      throw new CatalogReferenceError(
-        'لا يمكن حذف هذا الموقع الجغرافي لأنه مرتبط بعقارات قائمة. يرجى تعطيله أو أرشفته للحفاظ على سلامة البيانات.',
-      )
+      throw new CatalogReferenceError(m.deleteLocHasProperties)
     }
 
     const { error } = await client.from('locations').delete().eq('id', id)
     if (error) {
       if (error.code === '23503' || error.code === 'P0001') {
-        throw new CatalogReferenceError(
-          'لا يمكن حذف موقع مستخدم في إعلانات أو ملفات قائمة. قم بتعطيله أو أرشفته.',
-        )
+        throw new CatalogReferenceError(m.deleteLocConstraint)
       }
       throw new Error(error.message)
     }
@@ -567,9 +712,7 @@ export async function deleteLocationAdmin(id: string): Promise<boolean> {
 
   const hasChildren = section.locations.some((l) => l.parent_id === id)
   if (hasChildren) {
-    throw new CatalogReferenceError(
-      'لا يمكن حذف هذا الموقع الجغرافي لأنه يحتوي على مواقع فرعية مرتبطة به. يمكنك تعطيله أو أرشفته بدلاً من ذلك.',
-    )
+    throw new CatalogReferenceError(m.deleteLocHasChildren)
   }
 
   const properties = Array.isArray(store.properties) ? store.properties : []
@@ -585,9 +728,7 @@ export async function deleteLocationAdmin(id: string): Promise<boolean> {
   )
 
   if (referencedByProperty) {
-    throw new CatalogReferenceError(
-      'لا يمكن حذف هذا الموقع الجغرافي لأنه مرتبط بعقارات قائمة. يرجى تعطيله أو أرشفته للحفاظ على سلامة البيانات.',
-    )
+    throw new CatalogReferenceError(m.deleteLocHasProperties)
   }
 
   section.locations = section.locations.filter((l) => l.id !== id)
@@ -602,13 +743,16 @@ export async function createTaxonomyItemAdmin(
     code: string
     name_ar: string
     name_fr?: string
+    name_en?: string
     legacy_labels?: string[]
     legacy_code?: 'sale' | 'rent'
     is_active?: boolean
     is_archived?: boolean
     sort_order?: number
   },
+  locale: Locale = 'ar',
 ): Promise<PropertyTypeOption | PropertyUsageOption | TransactionTypeOption> {
+  const m = CATALOG_ERR_TEXT[locale] || CATALOG_ERR_TEXT.ar
   const mode = assertPersistenceReady()
   const catalog = await getAdminCatalog()
 
@@ -620,9 +764,7 @@ export async function createTaxonomyItemAdmin(
         : catalog.transactionTypes
 
   if (existingList.some((item) => item.code === input.code)) {
-    throw new CatalogValidationError(
-      `الرمز البرمجي "${input.code}" مستخدم مسبقاً في هذا التصنيف.`,
-    )
+    throw new CatalogValidationError(m.codeTaken(input.code))
   }
 
   if (mode === 'supabase') {
@@ -634,6 +776,7 @@ export async function createTaxonomyItemAdmin(
       code: input.code,
       name_ar: input.name_ar,
       name_fr: input.name_fr || '',
+      name_en: input.name_en || '',
       is_active: input.is_active ?? true,
       is_archived: input.is_archived ?? false,
       sort_order: input.sort_order ?? 100,
@@ -645,11 +788,18 @@ export async function createTaxonomyItemAdmin(
       payload.legacy_code = input.legacy_code === 'rent' ? 'rent' : 'sale'
     }
 
-    const { data, error } = await client
+    let { data, error } = await client
       .from(kind)
       .insert(payload)
       .select('*')
       .single()
+
+    if (error && isMissingColumnError(error)) {
+      delete payload.name_en
+      const retry = await client.from(kind).insert(payload).select('*').single()
+      data = retry.data
+      error = retry.error
+    }
 
     if (error) {
       throw new CatalogValidationError(error.message)
@@ -674,6 +824,7 @@ export async function createTaxonomyItemAdmin(
       code: input.code,
       name_ar: input.name_ar,
       name_fr: input.name_fr || '',
+      name_en: input.name_en || '',
       legacy_labels: input.legacy_labels || [],
       is_active: input.is_active ?? true,
       is_archived: input.is_archived ?? false,
@@ -693,6 +844,7 @@ export async function createTaxonomyItemAdmin(
       code: input.code,
       name_ar: input.name_ar,
       name_fr: input.name_fr || '',
+      name_en: input.name_en || '',
       is_active: input.is_active ?? true,
       is_archived: input.is_archived ?? false,
       sort_order: input.sort_order ?? 100,
@@ -710,6 +862,7 @@ export async function createTaxonomyItemAdmin(
     code: input.code,
     name_ar: input.name_ar,
     name_fr: input.name_fr || '',
+    name_en: input.name_en || '',
     legacy_code: input.legacy_code === 'rent' ? 'rent' : 'sale',
     is_active: input.is_active ?? true,
     is_archived: input.is_archived ?? false,
@@ -729,6 +882,7 @@ export async function updateTaxonomyItemAdmin(
   patch: {
     name_ar?: string
     name_fr?: string
+    name_en?: string
     legacy_labels?: string[]
     legacy_code?: 'sale' | 'rent'
     is_active?: boolean
@@ -746,6 +900,7 @@ export async function updateTaxonomyItemAdmin(
     const updatePayload: Record<string, unknown> = { updated_at: nowIso() }
     if (patch.name_ar !== undefined) updatePayload.name_ar = patch.name_ar
     if (patch.name_fr !== undefined) updatePayload.name_fr = patch.name_fr
+    if (patch.name_en !== undefined) updatePayload.name_en = patch.name_en
     if (patch.is_active !== undefined) updatePayload.is_active = patch.is_active
     if (patch.is_archived !== undefined)
       updatePayload.is_archived = patch.is_archived
@@ -758,12 +913,24 @@ export async function updateTaxonomyItemAdmin(
       updatePayload.legacy_code = patch.legacy_code
     }
 
-    const { data, error } = await client
+    let { data, error } = await client
       .from(kind)
       .update(updatePayload)
       .eq('id', id)
       .select('*')
       .maybeSingle()
+
+    if (error && isMissingColumnError(error) && 'name_en' in updatePayload) {
+      delete updatePayload.name_en
+      const retry = await client
+        .from(kind)
+        .update(updatePayload)
+        .eq('id', id)
+        .select('*')
+        .maybeSingle()
+      data = retry.data
+      error = retry.error
+    }
 
     if (error) {
       throw new CatalogValidationError(error.message)
@@ -826,7 +993,9 @@ export async function updateTaxonomyItemAdmin(
 export async function deleteTaxonomyItemAdmin(
   kind: TaxonomyKind,
   id: string,
+  locale: Locale = 'ar',
 ): Promise<boolean> {
+  const m = CATALOG_ERR_TEXT[locale] || CATALOG_ERR_TEXT.ar
   const mode = assertPersistenceReady()
 
   if (mode === 'supabase') {
@@ -855,17 +1024,13 @@ export async function deleteTaxonomyItemAdmin(
       .eq(refColumn, target.code)
 
     if ((count ?? 0) > 0) {
-      throw new CatalogReferenceError(
-        'لا يمكن حذف هذا التصنيف لأنه مرتبط بعقارات موجودة. يمكنك تعطيله أو أرشفته للحفاظ على البيانات التاريخية.',
-      )
+      throw new CatalogReferenceError(m.deleteTaxHasProps)
     }
 
     const { error } = await client.from(kind).delete().eq('id', id)
     if (error) {
       if (error.code === '23503' || error.code === 'P0001') {
-        throw new CatalogReferenceError(
-          'لا يمكن حذف هذا التصنيف لأنه مستخدم في عقارات قائمة. قم بتعطيله أو أرشفته بدلاً من ذلك.',
-        )
+        throw new CatalogReferenceError(m.deleteTaxConstraint)
       }
       throw new Error(error.message)
     }
@@ -886,9 +1051,7 @@ export async function deleteTaxonomyItemAdmin(
         target.legacy_labels.includes(p.property_type),
     )
     if (inUse) {
-      throw new CatalogReferenceError(
-        'لا يمكن حذف نوع العقار هذا لأنه مستخدم في عقارات قائمة. قم بتعطيله أو أرشفته بدلاً من ذلك.',
-      )
+      throw new CatalogReferenceError(m.deleteTaxConstraint)
     }
     section.propertyTypes = section.propertyTypes.filter((t) => t.id !== id)
     store.catalog = section
@@ -901,9 +1064,7 @@ export async function deleteTaxonomyItemAdmin(
     if (!target) return false
     const inUse = properties.some((p) => p.property_usage_code === target.code)
     if (inUse) {
-      throw new CatalogReferenceError(
-        'لا يمكن حذف هذا الاستعمال لأنه مستخدم في عقارات قائمة. قم بتعطيله أو أرشفته بدلاً من ذلك.',
-      )
+      throw new CatalogReferenceError(m.deleteTaxConstraint)
     }
     section.propertyUsages = section.propertyUsages.filter((u) => u.id !== id)
     store.catalog = section
@@ -919,9 +1080,7 @@ export async function deleteTaxonomyItemAdmin(
       (!p.transaction_type_code && p.transaction_type === target.legacy_code),
   )
   if (inUse) {
-    throw new CatalogReferenceError(
-      'لا يمكن حذف نوع المعاملة هذا لأنه مستخدم في عقارات قائمة. قم بتعطيله أو أرشفته بدلاً من ذلك.',
-    )
+    throw new CatalogReferenceError(m.deleteTaxConstraint)
   }
   section.transactionTypes = section.transactionTypes.filter((tx) => tx.id !== id)
   store.catalog = section

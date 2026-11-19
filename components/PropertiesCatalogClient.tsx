@@ -8,9 +8,11 @@ import {
   LayoutGrid,
   List,
 } from 'lucide-react'
+import { localizePath } from '@/lib/i18n'
 import type { PaginatedPropertiesResponse, PropertySearchParams } from '@/lib/types'
 import { Footer } from './Footer'
 import { Navbar } from './Navbar'
+import { usePlatform } from './PlatformProvider'
 import { PropertyCard } from './PropertyCard'
 import {
   EMPTY_FILTER_VALUES,
@@ -18,9 +20,7 @@ import {
   type FilterValues,
 } from './SearchFilterBar'
 
-function readFiltersFromSearchParams(
-  sp: URLSearchParams,
-): FilterValues {
+function readFiltersFromSearchParams(sp: URLSearchParams): FilterValues {
   return {
     q: sp.get('q') || '',
     type: sp.get('type') || '',
@@ -43,6 +43,7 @@ export function PropertiesCatalogClient({
   initialData: PaginatedPropertiesResponse
 }) {
   const router = useRouter()
+  const { locale, t } = usePlatform()
   const searchParams = useSearchParams()
   const searchParamsKey = searchParams.toString()
   const lastAppliedQueryRef = useRef<string>(searchParamsKey)
@@ -65,6 +66,8 @@ export function PropertiesCatalogClient({
   const [data, setData] = useState<PaginatedPropertiesResponse>(initialData)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const propertiesBasePath = localizePath('/properties', locale)
 
   const fetchProperties = useCallback(
     async (
@@ -90,29 +93,31 @@ export function PropertiesCatalogClient({
       const qsUrl = urlQuery.toString()
       lastAppliedQueryRef.current = qsUrl
       if (syncUrl) {
-        router.replace(qsUrl ? `/properties?${qsUrl}` : '/properties', {
+        router.replace(qsUrl ? `${propertiesBasePath}?${qsUrl}` : propertiesBasePath, {
           scroll: false,
         })
       }
 
       try {
-        const res = await fetch(`/api/properties?${params.toString()}`)
+        const res = await fetch(`/api/properties?${params.toString()}`, {
+          headers: { 'x-nfas-locale': locale },
+        })
         const payload = (await res.json()) as PaginatedPropertiesResponse & {
           error?: string
         }
         if (!res.ok) {
-          throw new Error(payload.error || 'تعذر تحميل العقارات')
+          throw new Error(payload.error || t.catalog.loadError)
         }
         setData(payload)
       } catch (err: unknown) {
         setError(
-          err instanceof Error ? err.message : 'حدث خطأ أثناء تحميل النتائج.',
+          err instanceof Error ? err.message : t.catalog.loadGenericError,
         )
       } finally {
         setLoading(false)
       }
     },
-    [router],
+    [router, propertiesBasePath, locale, t.catalog.loadError, t.catalog.loadGenericError],
   )
 
   useEffect(() => {
@@ -162,13 +167,11 @@ export function PropertiesCatalogClient({
 
       <main className="flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-10 py-10 space-y-8">
         <section className="space-y-2">
-          <p className="text-xs font-bold text-[#9B7732]">كتالوج العقارات</p>
+          <p className="text-xs font-bold text-[#9B7732]">{t.catalog.eyebrow}</p>
           <h1 className="text-3xl sm:text-4xl font-bold text-[#123D32]">
-            تصفح العقارات المتاحة في المغرب
+            {t.catalog.title}
           </h1>
-          <p className="text-sm text-[#58655E]">
-            استخدم الفلاتر لتحديد المدينة، الحي، نوع المعاملة، والميزانية المناسبة لك.
-          </p>
+          <p className="text-sm text-[#58655E]">{t.catalog.subtitle}</p>
         </section>
 
         <SearchFilterBar
@@ -180,16 +183,16 @@ export function PropertiesCatalogClient({
 
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2DDD0] pb-4">
           <p className="text-sm text-[#58655E]">
-            النتائج المعروضة:{' '}
+            {t.catalog.resultsShown}{' '}
             <span className="font-bold tabular-nums text-[#123D32]">
               {data.total}
             </span>{' '}
-            عقار
+            {t.catalog.propertyUnit}
           </p>
 
           <div className="flex items-center gap-3">
             <label className="inline-flex items-center gap-2 text-xs text-[#58655E]">
-              <span>الترتيب:</span>
+              <span>{t.catalog.sortLabel}</span>
               <select
                 value={sort}
                 onChange={(e) =>
@@ -199,10 +202,10 @@ export function PropertiesCatalogClient({
                 }
                 className="rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs font-medium text-[#202923] outline-none focus:border-[#123D32]"
               >
-                <option value="newest">الأحدث والأبرز</option>
-                <option value="price_asc">السعر: من الأقل إلى الأعلى</option>
-                <option value="price_desc">السعر: من الأعلى إلى الأقل</option>
-                <option value="area_desc">المساحة: الأكبر أولاً</option>
+                <option value="newest">{t.catalog.sortNewest}</option>
+                <option value="price_asc">{t.catalog.sortPriceAsc}</option>
+                <option value="price_desc">{t.catalog.sortPriceDesc}</option>
+                <option value="area_desc">{t.catalog.sortAreaDesc}</option>
               </select>
             </label>
 
@@ -210,7 +213,7 @@ export function PropertiesCatalogClient({
               <button
                 type="button"
                 onClick={() => setViewMode('grid')}
-                aria-label="عرض شبكي"
+                aria-label={t.catalog.gridViewLabel}
                 className={`rounded-md p-1.5 transition-colors ${
                   viewMode === 'grid'
                     ? 'bg-[#123D32] text-white'
@@ -222,7 +225,7 @@ export function PropertiesCatalogClient({
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
-                aria-label="عرض قائمة"
+                aria-label={t.catalog.listViewLabel}
                 className={`rounded-md p-1.5 transition-colors ${
                   viewMode === 'list'
                     ? 'bg-[#123D32] text-white'
@@ -252,23 +255,21 @@ export function PropertiesCatalogClient({
               onClick={() => void fetchProperties(filters, sort, page)}
               className="rounded-lg bg-[#123D32] px-5 py-2.5 text-xs font-bold text-white"
             >
-              إعادة المحاولة
+              {t.common.retry}
             </button>
           </div>
         ) : data.items.length === 0 ? (
           <div className="rounded-2xl bg-white border border-[#E2DDD0] p-12 text-center space-y-4">
             <h2 className="text-lg font-bold text-[#123D32]">
-              لا توجد عقارات مطابقة لمعايير البحث الحالية
+              {t.catalog.emptyTitle}
             </h2>
-            <p className="text-sm text-[#58655E]">
-              جرّب توسيع نطاق السعر أو إزالة بعض الفلاتر لعرض جميع العقارات المتوفرة.
-            </p>
+            <p className="text-sm text-[#58655E]">{t.catalog.emptySubtitle}</p>
             <button
               type="button"
               onClick={handleReset}
               className="rounded-lg bg-[#123D32] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#0C2D26]"
             >
-              مسح الفلاتر
+              {t.catalog.clearFilters}
             </button>
           </div>
         ) : (
@@ -291,7 +292,7 @@ export function PropertiesCatalogClient({
 
         {data.totalPages > 1 && (
           <nav
-            aria-label="تنقل الصفحات"
+            aria-label={t.catalog.paginationAria}
             className="flex items-center justify-center gap-2 pt-4"
           >
             <button
@@ -300,12 +301,13 @@ export function PropertiesCatalogClient({
               onClick={() => handlePageChange(data.page - 1)}
               className="inline-flex items-center gap-1 rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs font-medium text-[#202923] disabled:opacity-40 hover:bg-[#ECE8DD]"
             >
-              <ChevronRight className="size-4" />
-              <span>السابق</span>
+              <ChevronRight className="size-4 ltr:rotate-180" />
+              <span>{t.catalog.previous}</span>
             </button>
 
             <span className="px-3 text-xs font-medium tabular-nums text-[#58655E]">
-              صفحة {data.page} من {data.totalPages}
+              {t.catalog.pageLabel} {data.page} {t.catalog.ofLabel}{' '}
+              {data.totalPages}
             </span>
 
             <button
@@ -314,8 +316,8 @@ export function PropertiesCatalogClient({
               onClick={() => handlePageChange(data.page + 1)}
               className="inline-flex items-center gap-1 rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs font-medium text-[#202923] disabled:opacity-40 hover:bg-[#ECE8DD]"
             >
-              <span>التالي</span>
-              <ChevronLeft className="size-4" />
+              <span>{t.catalog.next}</span>
+              <ChevronLeft className="size-4 ltr:rotate-180" />
             </button>
           </nav>
         )}

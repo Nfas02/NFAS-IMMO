@@ -1,11 +1,14 @@
 import { validatePropertySpecifications } from './specifications'
 import type {
   InquiryType,
+  Locale,
   LocationNode,
   LocationType,
   LocationVisibility,
   Property,
   PropertyStatus,
+  PropertyTranslations,
+  SiteSettingsTranslations,
   TransactionType,
 } from './types'
 
@@ -24,6 +27,91 @@ export function sanitizeStringArray(input: unknown, maxItems = 20): string[] {
     .map((item) => sanitizeText(item, 160))
     .filter(Boolean)
   return Array.from(new Set(cleaned)).slice(0, maxItems)
+}
+
+export function sanitizePropertyTranslations(
+  input: unknown,
+): PropertyTranslations {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return {}
+  }
+  const raw = input as Record<string, unknown>
+  const out: PropertyTranslations = {}
+
+  for (const lang of ['fr', 'en'] as const) {
+    const entry = raw[lang]
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const obj = entry as Record<string, unknown>
+    const title = sanitizeText(obj.title, 180)
+    const description = sanitizeText(obj.description, 4000)
+    const address = sanitizeText(obj.address, 220)
+    const features = Array.isArray(obj.features)
+      ? sanitizeStringArray(obj.features, 24)
+      : undefined
+    const amenities = Array.isArray(obj.amenities)
+      ? sanitizeStringArray(obj.amenities, 24)
+      : undefined
+
+    if (
+      title ||
+      description ||
+      address ||
+      (features && features.length > 0) ||
+      (amenities && amenities.length > 0)
+    ) {
+      out[lang] = {
+        ...(title ? { title } : {}),
+        ...(description ? { description } : {}),
+        ...(address ? { address } : {}),
+        ...(features ? { features } : {}),
+        ...(amenities ? { amenities } : {}),
+      }
+    }
+  }
+
+  return out
+}
+
+export function sanitizeSiteSettingsTranslations(
+  input: unknown,
+): SiteSettingsTranslations {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return {}
+  }
+  const raw = input as Record<string, unknown>
+  const out: SiteSettingsTranslations = {}
+
+  for (const lang of ['fr', 'en'] as const) {
+    const entry = raw[lang]
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const obj = entry as Record<string, unknown>
+    const agency_name = sanitizeText(obj.agency_name, 120)
+    const address = sanitizeText(obj.address, 220)
+    const hero_title = sanitizeText(obj.hero_title, 180)
+    const hero_subtitle = sanitizeText(obj.hero_subtitle, 400)
+    const seo_title = sanitizeText(obj.seo_title, 180)
+    const seo_description = sanitizeText(obj.seo_description, 320)
+
+    if (
+      agency_name ||
+      address ||
+      hero_title ||
+      hero_subtitle ||
+      seo_title ||
+      seo_description
+    ) {
+      out[lang] = {
+        ...(agency_name ? { agency_name } : {}),
+        ...(address ? { address } : {}),
+        ...(hero_title ? { hero_title } : {}),
+        ...(hero_subtitle ? { hero_subtitle } : {}),
+        ...(seo_title ? { seo_title } : {}),
+        ...(seo_description ? { seo_description } : {}),
+      }
+    }
+  }
+
+  return out
 }
 
 export function sanitizeImageUrls(input: unknown, maxItems = 15): string[] {
@@ -84,15 +172,30 @@ export function isValidPhone(phone: string): boolean {
   return digits.length >= 8 && digits.length <= 15
 }
 
-export function validateAuthPassword(password: string): string | null {
+export function validateAuthPassword(
+  password: string,
+  locale: Locale = 'ar',
+): string | null {
   if (typeof password !== 'string' || password.length < 8) {
-    return 'كلمة المرور يجب أن تحتوي على 8 أحرف على الأقل.'
+    return locale === 'fr'
+      ? 'Le mot de passe doit contenir au moins 8 caractères.'
+      : locale === 'en'
+        ? 'Password must contain at least 8 characters.'
+        : 'كلمة المرور يجب أن تحتوي على 8 أحرف على الأقل.'
   }
   if (password.length > 128) {
-    return 'كلمة المرور طويلة جداً.'
+    return locale === 'fr'
+      ? 'Le mot de passe est trop long.'
+      : locale === 'en'
+        ? 'Password is too long.'
+        : 'كلمة المرور طويلة جداً.'
   }
   if (!/[A-Za-z\u0600-\u06FF]/.test(password) || !/\d/.test(password)) {
-    return 'يجب أن تتضمن كلمة المرور أحرفاً وأرقاماً معاً لحماية حسابك.'
+    return locale === 'fr'
+      ? 'Le mot de passe doit contenir à la fois des lettres et des chiffres.'
+      : locale === 'en'
+        ? 'Password must include both letters and numbers.'
+        : 'يجب أن تتضمن كلمة المرور أحرفاً وأرقاماً معاً لحماية حسابك.'
   }
   return null
 }
@@ -105,7 +208,10 @@ const VALID_INQUIRY_TYPES: InquiryType[] = [
   'lease_out',
 ]
 
-export function validateInquiryPayload(body: Record<string, unknown>) {
+export function validateInquiryPayload(
+  body: Record<string, unknown>,
+  locale: Locale = 'ar',
+) {
   const customer_name = sanitizeText(body.customer_name, 120)
   const phone = sanitizeText(body.phone, 40)
   const email = sanitizeText(body.email, 160)
@@ -135,31 +241,80 @@ export function validateInquiryPayload(body: Record<string, unknown>) {
   const images = sanitizeImageUrls(body.images, 6)
 
   if (customer_name.length < 2) {
-    return { error: 'يرجى إدخال الاسم الكامل (حرفان على الأقل).' }
+    return {
+      error:
+        locale === 'fr'
+          ? 'Veuillez saisir votre nom complet (au moins 2 caractères).'
+          : locale === 'en'
+            ? 'Please enter your full name (at least 2 characters).'
+            : 'يرجى إدخال الاسم الكامل (حرفان على الأقل).',
+    }
   }
   if (!isValidPhone(phone)) {
-    return { error: 'يرجى إدخال رقم هاتف مغربي أو دولي صحيح.' }
+    return {
+      error:
+        locale === 'fr'
+          ? 'Veuillez saisir un numéro de téléphone marocain ou international valide.'
+          : locale === 'en'
+            ? 'Please enter a valid Moroccan or international phone number.'
+            : 'يرجى إدخال رقم هاتف مغربي أو دولي صحيح.',
+    }
   }
   if (email && !isValidEmail(email)) {
-    return { error: 'صيغة البريد الإلكتروني غير صحيحة.' }
+    return {
+      error:
+        locale === 'fr'
+          ? "Format d'adresse e-mail invalide."
+          : locale === 'en'
+            ? 'Invalid email address format.'
+            : 'صيغة البريد الإلكتروني غير صحيحة.',
+    }
   }
   if (
     surface_area !== null &&
     (!Number.isFinite(surface_area) || surface_area < 0 || surface_area > 10_000_000)
   ) {
-    return { error: 'المساحة المدخلة غير صالحة.' }
+    return {
+      error:
+        locale === 'fr'
+          ? 'La surface saisie est invalide.'
+          : locale === 'en'
+            ? 'The entered surface area is invalid.'
+            : 'المساحة المدخلة غير صالحة.',
+    }
   }
   if (
     asking_price !== null &&
     (!Number.isFinite(asking_price) || asking_price < 0 || asking_price > 1_000_000_000)
   ) {
-    return { error: 'السعر المقترح غير صالح.' }
+    return {
+      error:
+        locale === 'fr'
+          ? 'Le prix proposé est invalide.'
+          : locale === 'en'
+            ? 'The proposed price is invalid.'
+            : 'السعر المقترح غير صالح.',
+    }
   }
   if ((inquiry_type === 'sell' || inquiry_type === 'lease_out') && !property_type) {
-    return { error: 'يرجى تحديد نوع العقار.' }
+    return {
+      error:
+        locale === 'fr'
+          ? 'Veuillez sélectionner le type de bien.'
+          : locale === 'en'
+            ? 'Please select the property type.'
+            : 'يرجى تحديد نوع العقار.',
+    }
   }
   if ((inquiry_type === 'sell' || inquiry_type === 'lease_out') && !city) {
-    return { error: 'يرجى تحديد المدينة الخاصة بالعقار.' }
+    return {
+      error:
+        locale === 'fr'
+          ? 'Veuillez sélectionner la ville du bien.'
+          : locale === 'en'
+            ? 'Please select the property city.'
+            : 'يرجى تحديد المدينة الخاصة بالعقار.',
+    }
   }
   if (
     !message &&
@@ -167,7 +322,14 @@ export function validateInquiryPayload(body: Record<string, unknown>) {
       inquiry_type === 'sell' ||
       inquiry_type === 'lease_out')
   ) {
-    return { error: 'يرجى كتابة تفاصيل الطلب أو مواصفات العقار.' }
+    return {
+      error:
+        locale === 'fr'
+          ? 'Veuillez saisir les détails de votre demande ou les caractéristiques du bien.'
+          : locale === 'en'
+            ? 'Please enter your request details or property specifications.'
+            : 'يرجى كتابة تفاصيل الطلب أو مواصفات العقار.',
+    }
   }
 
   const effectiveTitle =
@@ -237,13 +399,21 @@ function sanitizeOptionalId(input: unknown): string | null {
 export function validatePropertyPayload(
   body: Record<string, unknown>,
   isPartial = false,
+  locale: Locale = 'ar',
 ): { error?: string; data?: Partial<Property> } {
   const data: Partial<Property> = {}
 
   if (!isPartial || body.title !== undefined) {
     const title = sanitizeText(body.title, 180)
     if (title.length < 3) {
-      return { error: 'عنوان العقار يجب أن يحتوي على 3 أحرف على الأقل.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Le titre du bien doit contenir au moins 3 caractères.'
+            : locale === 'en'
+              ? 'Property title must contain at least 3 characters.'
+              : 'عنوان العقار يجب أن يحتوي على 3 أحرف على الأقل.',
+      }
     }
     data.title = title
   }
@@ -255,7 +425,14 @@ export function validatePropertyPayload(
   if (!isPartial || body.property_type !== undefined) {
     const property_type = sanitizeText(body.property_type, 80)
     if (!property_type) {
-      return { error: 'يرجى تحديد نوع العقار.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Veuillez sélectionner le type de bien.'
+            : locale === 'en'
+              ? 'Please select the property type.'
+              : 'يرجى تحديد نوع العقار.',
+      }
     }
     data.property_type = property_type
   }
@@ -266,7 +443,14 @@ export function validatePropertyPayload(
     } else {
       const code = sanitizeMachineCode(body.property_type_code)
       if (!code) {
-        return { error: 'رمز نوع العقار غير صالح.' }
+        return {
+          error:
+            locale === 'fr'
+              ? 'Code de type de bien invalide.'
+              : locale === 'en'
+                ? 'Invalid property type code.'
+                : 'رمز نوع العقار غير صالح.',
+        }
       }
       data.property_type_code = code
     }
@@ -278,7 +462,14 @@ export function validatePropertyPayload(
     } else {
       const code = sanitizeMachineCode(body.property_usage_code)
       if (!code) {
-        return { error: 'رمز استعمال العقار غير صالح.' }
+        return {
+          error:
+            locale === 'fr'
+              ? "Code d'usage du bien invalide."
+              : locale === 'en'
+                ? 'Invalid property usage code.'
+                : 'رمز استعمال العقار غير صالح.',
+        }
       }
       data.property_usage_code = code
     }
@@ -287,7 +478,14 @@ export function validatePropertyPayload(
   if (body.transaction_type_code !== undefined) {
     const txCode = sanitizeMachineCode(body.transaction_type_code)
     if (body.transaction_type_code && !txCode) {
-      return { error: 'رمز نوع المعاملة غير صالح.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Code de type de transaction invalide.'
+            : locale === 'en'
+              ? 'Invalid transaction type code.'
+              : 'رمز نوع المعاملة غير صالح.',
+      }
     }
     data.transaction_type_code = txCode
     if (txCode) {
@@ -313,7 +511,14 @@ export function validatePropertyPayload(
   if (!isPartial || body.price !== undefined) {
     const price = Number(body.price)
     if (!Number.isFinite(price) || price < 0 || price > 1_000_000_000) {
-      return { error: 'يرجى إدخال سعر صحيح بالدرهم المغربي.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Veuillez saisir un prix valide en dirhams (MAD).'
+            : locale === 'en'
+              ? 'Please enter a valid price in MAD.'
+              : 'يرجى إدخال سعر صحيح بالدرهم المغربي.',
+      }
     }
     data.price = Math.round(price)
     data.currency = 'MAD'
@@ -322,7 +527,14 @@ export function validatePropertyPayload(
   if (!isPartial || body.city !== undefined) {
     const city = sanitizeText(body.city, 80)
     if (!city) {
-      return { error: 'يرجى تحديد المدينة.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Veuillez sélectionner la ville.'
+            : locale === 'en'
+              ? 'Please select the city.'
+              : 'يرجى تحديد المدينة.',
+      }
     }
     data.city = city
   }
@@ -354,7 +566,14 @@ export function validatePropertyPayload(
   if (body.location_visibility !== undefined) {
     const vis = sanitizeText(body.location_visibility, 24) as LocationVisibility
     if (!VALID_LOCATION_VISIBILITY.includes(vis)) {
-      return { error: 'خيار إظهار الموقع على الخريطة غير صالح.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Option de visibilité sur la carte invalide.'
+            : locale === 'en'
+              ? 'Invalid map visibility option.'
+              : 'خيار إظهار الموقع على الخريطة غير صالح.',
+      }
     }
     data.location_visibility = vis
   }
@@ -362,7 +581,14 @@ export function validatePropertyPayload(
   if (!isPartial || body.surface_area !== undefined) {
     const area = Number(body.surface_area ?? 0)
     if (!Number.isFinite(area) || area < 0 || area > 10_000_000) {
-      return { error: 'المساحة يجب أن تكون رقماً صحيحاً غير سالب.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'La surface doit être un nombre positif valide.'
+            : locale === 'en'
+              ? 'Surface area must be a valid non-negative number.'
+              : 'المساحة يجب أن تكون رقماً صحيحاً غير سالب.',
+      }
     }
     data.surface_area = Math.round(area)
   }
@@ -370,7 +596,14 @@ export function validatePropertyPayload(
   if (!isPartial || body.bedrooms !== undefined) {
     const bedrooms = Number(body.bedrooms ?? 0)
     if (!Number.isInteger(bedrooms) || bedrooms < 0 || bedrooms > 100) {
-      return { error: 'عدد الغرف غير صالح.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Nombre de chambres invalide.'
+            : locale === 'en'
+              ? 'Invalid number of bedrooms.'
+              : 'عدد الغرف غير صالح.',
+      }
     }
     data.bedrooms = bedrooms
   }
@@ -378,7 +611,14 @@ export function validatePropertyPayload(
   if (!isPartial || body.bathrooms !== undefined) {
     const bathrooms = Number(body.bathrooms ?? 0)
     if (!Number.isInteger(bathrooms) || bathrooms < 0 || bathrooms > 100) {
-      return { error: 'عدد الحمامات غير صالح.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Nombre de salles de bain invalide.'
+            : locale === 'en'
+              ? 'Invalid number of bathrooms.'
+              : 'عدد الحمامات غير صالح.',
+      }
     }
     data.bathrooms = bathrooms
   }
@@ -392,11 +632,15 @@ export function validatePropertyPayload(
   }
 
   if (body.specifications !== undefined) {
-    const specResult = validatePropertySpecifications(body.specifications)
+    const specResult = validatePropertySpecifications(body.specifications, locale)
     if (specResult.error) {
       return { error: specResult.error }
     }
     data.specifications = specResult.data || {}
+  }
+
+  if (body.translations !== undefined) {
+    data.translations = sanitizePropertyTranslations(body.translations)
   }
 
   if (body.images !== undefined || !isPartial) {
@@ -411,7 +655,12 @@ export function validatePropertyPayload(
 
     if (hasLat !== hasLng) {
       return {
-        error: 'يرجى إدخال كل من خط العرض وخط الطول معاً أو تركهما فارغين.',
+        error:
+          locale === 'fr'
+            ? 'Veuillez saisir la latitude et la longitude ensemble ou laisser les deux champs vides.'
+            : locale === 'en'
+              ? 'Please provide both latitude and longitude or leave both blank.'
+              : 'يرجى إدخال كل من خط العرض وخط الطول معاً أو تركهما فارغين.',
       }
     }
 
@@ -422,13 +671,34 @@ export function validatePropertyPayload(
       const lat = Number(rawLat)
       const lng = Number(rawLng)
       if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
-        return { error: 'خط العرض غير صالح.' }
+        return {
+          error:
+            locale === 'fr'
+              ? 'Latitude invalide.'
+              : locale === 'en'
+                ? 'Invalid latitude.'
+                : 'خط العرض غير صالح.',
+        }
       }
       if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
-        return { error: 'خط الطول غير صالح.' }
+        return {
+          error:
+            locale === 'fr'
+              ? 'Longitude invalide.'
+              : locale === 'en'
+                ? 'Invalid longitude.'
+                : 'خط الطول غير صالح.',
+        }
       }
       if (lat === 0 && lng === 0) {
-        return { error: 'الإحداثيات (0, 0) غير صالحة لموقع عقار.' }
+        return {
+          error:
+            locale === 'fr'
+              ? 'Les coordonnées (0, 0) sont invalides pour un bien.'
+              : locale === 'en'
+                ? 'Coordinates (0, 0) are invalid for a property.'
+                : 'الإحداثيات (0, 0) غير صالحة لموقع عقار.',
+        }
       }
       data.latitude = Number(lat.toFixed(7))
       data.longitude = Number(lng.toFixed(7))
@@ -462,13 +732,21 @@ export function validatePropertyPayload(
 export function validateLocationInput(
   body: Record<string, unknown>,
   isPartial = false,
+  locale: Locale = 'ar',
 ): { error?: string; data?: Partial<LocationNode> } {
   const data: Partial<LocationNode> = {}
 
   if (!isPartial || body.location_type !== undefined) {
     const locType = sanitizeText(body.location_type, 32) as LocationType
     if (!VALID_LOCATION_TYPES.includes(locType)) {
-      return { error: 'مستوى الموقع الجغرافي غير صالح.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Niveau géographique invalide.'
+            : locale === 'en'
+              ? 'Invalid location level.'
+              : 'مستوى الموقع الجغرافي غير صالح.',
+      }
     }
     data.location_type = locType
   }
@@ -476,13 +754,24 @@ export function validateLocationInput(
   if (!isPartial || body.name_ar !== undefined) {
     const nameAr = sanitizeText(body.name_ar, 120)
     if (nameAr.length < 2) {
-      return { error: 'يرجى إدخال الاسم بالعربية (حرفان على الأقل).' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Veuillez saisir le nom en arabe (au moins 2 caractères).'
+            : locale === 'en'
+              ? 'Please enter the Arabic name (at least 2 characters).'
+              : 'يرجى إدخال الاسم بالعربية (حرفان على الأقل).',
+      }
     }
     data.name_ar = nameAr
   }
 
   if (body.name_fr !== undefined || !isPartial) {
     data.name_fr = sanitizeText(body.name_fr, 120)
+  }
+
+  if (body.name_en !== undefined || !isPartial) {
+    data.name_en = sanitizeText(body.name_en, 120)
   }
 
   if (body.parent_id !== undefined || !isPartial) {
@@ -494,7 +783,7 @@ export function validateLocationInput(
     if (rawSlug) {
       data.slug = slugifyCatalogKey(rawSlug, 'loc')
     } else if (!isPartial) {
-      const seed = data.name_fr || data.name_ar || 'location'
+      const seed = data.name_fr || data.name_en || data.name_ar || 'location'
       data.slug = slugifyCatalogKey(seed, 'loc')
     }
   }
@@ -506,7 +795,14 @@ export function validateLocationInput(
   if (body.sort_order !== undefined) {
     const sortOrder = Number(body.sort_order)
     if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) {
-      return { error: 'ترتيب العرض يجب أن يكون عدداً صحيحاً غير سالب.' }
+      return {
+        error:
+          locale === 'fr'
+            ? "L'ordre d'affichage doit être un entier positif."
+            : locale === 'en'
+              ? 'Display order must be a non-negative integer.'
+              : 'ترتيب العرض يجب أن يكون عدداً صحيحاً غير سالب.',
+      }
     }
     data.sort_order = sortOrder
   } else if (!isPartial) {
@@ -533,7 +829,14 @@ export function validateLocationInput(
       body.longitude !== null &&
       body.longitude !== ''
     if (hasLat !== hasLng) {
-      return { error: 'يرجى إدخال خط العرض وخط الطول معاً أو تركهما فارغين.' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Veuillez saisir la latitude et la longitude ensemble ou laisser les deux champs vides.'
+            : locale === 'en'
+              ? 'Please enter both latitude and longitude or leave both blank.'
+              : 'يرجى إدخال خط العرض وخط الطول معاً أو تركهما فارغين.',
+      }
     }
     if (!hasLat && !hasLng) {
       data.latitude = null
@@ -561,12 +864,14 @@ export function validateTaxonomyInput(
   kind: TaxonomyKind,
   body: Record<string, unknown>,
   isPartial = false,
+  locale: Locale = 'ar',
 ): {
   error?: string
   data?: {
     code?: string
     name_ar?: string
     name_fr?: string
+    name_en?: string
     legacy_labels?: string[]
     legacy_code?: 'sale' | 'rent'
     is_active?: boolean
@@ -578,6 +883,7 @@ export function validateTaxonomyInput(
     code?: string
     name_ar?: string
     name_fr?: string
+    name_en?: string
     legacy_labels?: string[]
     legacy_code?: 'sale' | 'rent'
     is_active?: boolean
@@ -590,7 +896,11 @@ export function validateTaxonomyInput(
     if (!code) {
       return {
         error:
-          'الرمز البرمجي (code) يجب أن يتكون من أحرف إنجليزية صغيرة أو أرقام أو "_" فقط (مثال: penthouse).',
+          locale === 'fr'
+            ? 'Le code doit contenir uniquement des lettres minuscules, chiffres ou "_" (ex: penthouse).'
+            : locale === 'en'
+              ? 'Code must contain only lowercase letters, numbers, or "_" (e.g. penthouse).'
+              : 'الرمز البرمجي (code) يجب أن يتكون من أحرف إنجليزية صغيرة أو أرقام أو "_" فقط (مثال: penthouse).',
       }
     }
     data.code = code
@@ -599,13 +909,24 @@ export function validateTaxonomyInput(
   if (!isPartial || body.name_ar !== undefined) {
     const nameAr = sanitizeText(body.name_ar, 120)
     if (nameAr.length < 2) {
-      return { error: 'يرجى إدخال الاسم بالعربية (حرفان على الأقل).' }
+      return {
+        error:
+          locale === 'fr'
+            ? 'Veuillez saisir le nom en arabe (au moins 2 caractères).'
+            : locale === 'en'
+              ? 'Please enter the Arabic name (at least 2 characters).'
+              : 'يرجى إدخال الاسم بالعربية (حرفان على الأقل).',
+      }
     }
     data.name_ar = nameAr
   }
 
   if (body.name_fr !== undefined || !isPartial) {
     data.name_fr = sanitizeText(body.name_fr, 120)
+  }
+
+  if (body.name_en !== undefined || !isPartial) {
+    data.name_en = sanitizeText(body.name_en, 120)
   }
 
   if (kind === 'property_types' && (body.legacy_labels !== undefined || !isPartial)) {
@@ -620,7 +941,14 @@ export function validateTaxonomyInput(
   if (body.sort_order !== undefined) {
     const sortOrder = Number(body.sort_order)
     if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) {
-      return { error: 'ترتيب العرض يجب أن يكون عدداً صحيحاً غير سالب.' }
+      return {
+        error:
+          locale === 'fr'
+            ? "L'ordre d'affichage doit être un entier positif."
+            : locale === 'en'
+              ? 'Display order must be a non-negative integer.'
+              : 'ترتيب العرض يجب أن يكون عدداً صحيحاً غير سالب.',
+      }
     }
     data.sort_order = sortOrder
   } else if (!isPartial) {

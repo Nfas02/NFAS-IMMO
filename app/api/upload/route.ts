@@ -2,10 +2,12 @@ import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
 import {
   getAuthenticatedActivePublisher,
   getAuthenticatedAdmin,
 } from '@/lib/auth'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import {
   checkRateLimitAsync,
   getClientIp,
@@ -22,17 +24,15 @@ const MAX_BYTES = 5 * 1024 * 1024 // 5 MB
 const ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp'])
 
 export async function POST(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const admin = await getAuthenticatedAdmin()
   const publisher = admin ? null : await getAuthenticatedActivePublisher()
   if (!admin && !publisher) {
-    return NextResponse.json(
-      { error: 'يرجى تسجيل الدخول بحساب مالك أو وكيل أو مسؤول لرفع الصور.' },
-      { status: 401 },
-    )
+    return NextResponse.json({ error: msg.uploadAuthRequired }, { status: 401 })
   }
 
   const ip = getClientIp(request)
@@ -43,10 +43,7 @@ export async function POST(request: NextRequest) {
     5 * 60 * 1000,
   )
   if (!rate.allowed) {
-    return NextResponse.json(
-      { error: 'تم تجاوز حد رفع الصور مؤقتاً. يرجى الانتظار قليلاً.' },
-      { status: 429 },
-    )
+    return NextResponse.json({ error: msg.uploadRateLimit }, { status: 429 })
   }
 
   try {
@@ -54,31 +51,22 @@ export async function POST(request: NextRequest) {
     const file = formData.get('file')
 
     if (!(file instanceof File)) {
-      return NextResponse.json(
-        { error: 'لم يتم إرفاق أي ملف صورة.' },
-        { status: 400 },
-      )
+      return NextResponse.json({ error: msg.uploadMissingFile }, { status: 400 })
     }
 
     if (!ALLOWED_MIMES.has(file.type)) {
-      return NextResponse.json(
-        { error: 'نوع الصورة غير مدعوم. يُسمح فقط بـ JPG و PNG و WEBP.' },
-        { status: 400 },
-      )
+      return NextResponse.json({ error: msg.uploadInvalidMime }, { status: 400 })
     }
 
     if (file.size <= 0 || file.size > MAX_BYTES) {
-      return NextResponse.json(
-        { error: 'حجم الصورة يجب أن لا يتجاوز 5 ميغابايت.' },
-        { status: 400 },
-      )
+      return NextResponse.json({ error: msg.uploadTooLarge }, { status: 400 })
     }
 
     const buffer = Buffer.from(await file.arrayBuffer())
     const ext = detectImageExtensionFromBytes(buffer)
     if (!ext) {
       return NextResponse.json(
-        { error: 'محتوى الملف لا يطابق صيغة صورة صالحة.' },
+        { error: msg.uploadInvalidBytes },
         { status: 400 },
       )
     }
@@ -90,10 +78,7 @@ export async function POST(request: NextRequest) {
       const supabaseAdmin = createSupabaseAdminClient()
       if (!supabaseAdmin) {
         return NextResponse.json(
-          {
-            error:
-              'تخزين الصور السحابي غير مكتمل الإعداد (يرجى ضبط SUPABASE_SERVICE_ROLE_KEY في الخادم).',
-          },
+          { error: msg.uploadCloudMissingKey },
           { status: 503 },
         )
       }
@@ -109,7 +94,7 @@ export async function POST(request: NextRequest) {
 
       if (uploadError) {
         return NextResponse.json(
-          { error: `تعذر رفع الصورة إلى التخزين السحابي: ${uploadError.message}` },
+          { error: msg.uploadCloudFailed(uploadError.message) },
           { status: 500 },
         )
       }
@@ -123,15 +108,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ url: publicUrl, storagePath }, { status: 201 })
     }
 
-    // Serverless production safety: NEVER write to public/uploads/ in production
     if (!isLocalDemoAllowed()) {
-      return NextResponse.json(
-        {
-          error:
-            'رفع الصور إلى التخزين المحلي معطل في بيئة الإنتاج. يرجى ربط Supabase Storage.',
-        },
-        { status: 503 },
-      )
+      return NextResponse.json({ error: msg.uploadProdDisabled }, { status: 503 })
     }
 
     const uploadsDir = path.join(process.cwd(), 'public', 'uploads')
@@ -144,9 +122,6 @@ export async function POST(request: NextRequest) {
     )
   } catch (error) {
     console.error('POST /api/upload failed:', error)
-    return NextResponse.json(
-      { error: 'حدث خطأ أثناء رفع الصورة.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.uploadFailed }, { status: 500 })
   }
 }

@@ -23,13 +23,27 @@ import {
   RotateCcw,
 } from 'lucide-react'
 import { getLocationsByType } from '@/lib/catalog-defaults'
+import {
+  getLocalizedLocationName,
+  getLocalizedMapMarker,
+  getLocalizedTaxonomyName,
+  resolveTransactionBadgeLabel,
+} from '@/lib/i18n-content'
+import { localizePath } from '@/lib/i18n'
 import { formatPropertyPrice } from '@/lib/morocco'
-import type { MapPropertiesResponse, MapPropertyMarker } from '@/lib/types'
+import type {
+  Locale,
+  MapPropertiesResponse,
+  MapPropertyMarker,
+  TransactionTypeOption,
+} from '@/lib/types'
 import { usePlatform } from './PlatformProvider'
 
 interface MapCanvasProps {
   items: MapPropertyMarker[]
   selectedId: string | null
+  locale?: Locale
+  transactionTypes?: TransactionTypeOption[]
   onSelectProperty: (id: string) => void
   onNavigateSlug: (slug: string) => void
 }
@@ -53,10 +67,20 @@ const EMPTY_MAP_FILTERS: MapFilterState = {
 const MAP_LOAD_TIMEOUT_MS = 15000
 
 class MapRenderErrorBoundary extends Component<
-  { children: ReactNode; onRetry: () => void },
+  {
+    children: ReactNode
+    onRetry: () => void
+    errorMessage: string
+    retryLabel: string
+  },
   { hasError: boolean }
 > {
-  constructor(props: { children: ReactNode; onRetry: () => void }) {
+  constructor(props: {
+    children: ReactNode
+    onRetry: () => void
+    errorMessage: string
+    retryLabel: string
+  }) {
     super(props)
     this.state = { hasError: false }
   }
@@ -75,7 +99,7 @@ class MapRenderErrorBoundary extends Component<
         <div className="h-full w-full min-h-[380px] flex flex-col items-center justify-center p-6 text-center space-y-3 bg-[#F7F5EF]">
           <AlertCircle className="size-8 text-red-700" />
           <p className="text-sm font-bold text-[#202923]">
-            تعذر تهيئة الخريطة التفاعلية في المتصفح.
+            {this.props.errorMessage}
           </p>
           <button
             type="button"
@@ -86,7 +110,7 @@ class MapRenderErrorBoundary extends Component<
             className="inline-flex items-center gap-2 rounded-xl bg-[#123D32] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0C2D26]"
           >
             <RefreshCw className="size-3.5" />
-            <span>إعادة المحاولة</span>
+            <span>{this.props.retryLabel}</span>
           </button>
         </div>
       )
@@ -112,16 +136,24 @@ export function PropertyMapSection({
   initialData: MapPropertiesResponse
 }) {
   const router = useRouter()
-  const { catalog } = usePlatform()
+  const { locale, t, catalog } = usePlatform()
   const [filters, setFilters] = useState<MapFilterState>(EMPTY_MAP_FILTERS)
   const [data, setData] = useState<MapPropertiesResponse>(initialData)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const propertiesPath = localizePath('/properties', locale)
+
   const mapCities = useMemo(
     () => getLocationsByType(catalog.locations, 'city_commune'),
     [catalog.locations],
+  )
+
+  const localizedItems = useMemo(
+    () =>
+      data.items.map((item) => getLocalizedMapMarker(item, locale, catalog)),
+    [data.items, locale, catalog],
   )
 
   const [MapCanvas, setMapCanvas] =
@@ -190,13 +222,16 @@ export function PropertyMapSection({
       try {
         const res = await fetch(
           qs ? `/api/properties/map?${qs}` : '/api/properties/map',
-          { signal: controller.signal },
+          {
+            signal: controller.signal,
+            headers: { 'x-nfas-locale': locale },
+          },
         )
         const payload = (await res.json()) as MapPropertiesResponse & {
           error?: string
         }
         if (!res.ok) {
-          throw new Error(payload.error || 'تعذر تحميل بيانات الخريطة.')
+          throw new Error(payload.error || t.map.fetchError)
         }
         setData(payload)
         setSelectedId((prev) =>
@@ -204,18 +239,14 @@ export function PropertyMapSection({
         )
       } catch (err: unknown) {
         if (err instanceof Error && err.name === 'AbortError') return
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'حدث خطأ أثناء تحديث مواقع العقارات.',
-        )
+        setError(err instanceof Error ? err.message : t.map.updateError)
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false)
         }
       }
     },
-    [],
+    [locale, t.map.fetchError, t.map.updateError],
   )
 
   useEffect(() => {
@@ -254,24 +285,24 @@ export function PropertyMapSection({
       <div className="rounded-3xl bg-white border border-[#E2DDD0] p-5 sm:p-8 space-y-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="space-y-2">
-            <p className="text-xs font-bold text-[#9B7732]">الاستكشاف الجغرافي</p>
+            <p className="text-xs font-bold text-[#9B7732]">{t.map.eyebrow}</p>
             <h2
               id="property-map-heading"
               className="text-2xl sm:text-3xl lg:text-4xl font-bold text-[#123D32] text-balance"
             >
-              اكتشف العقارات على الخريطة
+              {t.map.title}
             </h2>
             <p className="text-sm sm:text-base text-[#58655E] max-w-2xl">
-              استكشف مواقع العقارات واكتشف الفرص العقارية في مختلف مدن المغرب.
+              {t.map.subtitle}
             </p>
           </div>
 
           <Link
-            href="/properties"
+            href={propertiesPath}
             className="inline-flex items-center gap-2 text-sm font-bold text-[#123D32] hover:text-[#C6A052] transition-colors whitespace-nowrap shrink-0"
           >
-            <span>عرض الكتالوج الكامل</span>
-            <ArrowLeft className="size-4" />
+            <span>{t.map.viewFullCatalog}</span>
+            <ArrowLeft className="size-4 ltr:rotate-180" />
           </Link>
         </div>
 
@@ -279,47 +310,47 @@ export function PropertyMapSection({
         <div className="rounded-2xl bg-[#F7F5EF] border border-[#E2DDD0] p-4 space-y-3">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <label className="flex flex-col gap-1 rounded-xl bg-white border border-[#E2DDD0] px-3.5 py-2 text-xs text-[#58655E]">
-              <span>المدينة</span>
+              <span>{t.map.cityLabel}</span>
               <select
-                aria-label="تصفية الخريطة حسب المدينة"
+                aria-label={t.map.cityAria}
                 value={filters.city}
                 onChange={(e) =>
                   setFilters((prev) => ({ ...prev, city: e.target.value }))
                 }
                 className="bg-transparent text-sm font-medium text-[#202923] outline-none"
               >
-                <option value="">جميع المدن</option>
+                <option value="">{t.map.allCities}</option>
                 {mapCities.map((city) => (
                   <option key={city.id} value={city.name_ar}>
-                    {city.name_ar}
+                    {getLocalizedLocationName(city, locale)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label className="flex flex-col gap-1 rounded-xl bg-white border border-[#E2DDD0] px-3.5 py-2 text-xs text-[#58655E]">
-              <span>نوع العقار</span>
+              <span>{t.map.typeLabel}</span>
               <select
-                aria-label="تصفية الخريطة حسب نوع العقار"
+                aria-label={t.map.typeAria}
                 value={filters.type}
                 onChange={(e) =>
                   setFilters((prev) => ({ ...prev, type: e.target.value }))
                 }
                 className="bg-transparent text-sm font-medium text-[#202923] outline-none"
               >
-                <option value="">جميع الأنواع</option>
+                <option value="">{t.map.allTypes}</option>
                 {catalog.propertyTypes.map((pt) => (
                   <option key={pt.id} value={pt.code}>
-                    {pt.name_ar}
+                    {getLocalizedTaxonomyName(pt, 'property_types', locale)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label className="flex flex-col gap-1 rounded-xl bg-white border border-[#E2DDD0] px-3.5 py-2 text-xs text-[#58655E]">
-              <span>نوع المعاملة</span>
+              <span>{t.map.transactionLabel}</span>
               <select
-                aria-label="تصفية الخريطة حسب نوع المعاملة"
+                aria-label={t.map.transactionAria}
                 value={filters.transaction}
                 onChange={(e) =>
                   setFilters((prev) => ({
@@ -329,43 +360,43 @@ export function PropertyMapSection({
                 }
                 className="bg-transparent text-sm font-medium text-[#202923] outline-none"
               >
-                <option value="">بيع أو كراء</option>
+                <option value="">{t.map.allTransactions}</option>
                 {catalog.transactionTypes.map((tx) => (
                   <option key={tx.id} value={tx.code}>
-                    {tx.name_ar}
+                    {getLocalizedTaxonomyName(tx, 'transaction_types', locale)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label className="flex flex-col gap-1 rounded-xl bg-white border border-[#E2DDD0] px-3.5 py-2 text-xs text-[#58655E]">
-              <span>الحد الأدنى للسعر (د.م.)</span>
+              <span>{t.map.minPriceLabel}</span>
               <input
                 type="number"
                 min={0}
                 inputMode="numeric"
-                aria-label="الحد الأدنى للسعر على الخريطة"
+                aria-label={t.map.minPriceAria}
                 value={filters.minPrice}
                 onChange={(e) =>
                   setFilters((prev) => ({ ...prev, minPrice: e.target.value }))
                 }
-                placeholder="مثال: 500000"
+                placeholder={t.map.minPlaceholder}
                 className="bg-transparent text-sm font-medium tabular-nums text-[#202923] placeholder:text-[#86928B] outline-none"
               />
             </label>
 
             <label className="flex flex-col gap-1 rounded-xl bg-white border border-[#E2DDD0] px-3.5 py-2 text-xs text-[#58655E]">
-              <span>الحد الأقصى للسعر (د.م.)</span>
+              <span>{t.map.maxPriceLabel}</span>
               <input
                 type="number"
                 min={0}
                 inputMode="numeric"
-                aria-label="الحد الأقصى للسعر على الخريطة"
+                aria-label={t.map.maxPriceAria}
                 value={filters.maxPrice}
                 onChange={(e) =>
                   setFilters((prev) => ({ ...prev, maxPrice: e.target.value }))
                 }
-                placeholder="مثال: 3500000"
+                placeholder={t.map.maxPlaceholder}
                 className="bg-transparent text-sm font-medium tabular-nums text-[#202923] placeholder:text-[#86928B] outline-none"
               />
             </label>
@@ -374,7 +405,7 @@ export function PropertyMapSection({
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-3 text-xs text-[#58655E]">
               <span>
-                العقارات الظاهرة على الخريطة:{' '}
+                {t.map.visibleCount}{' '}
                 <strong className="font-bold tabular-nums text-[#123D32]">
                   {data.total}
                 </strong>
@@ -383,16 +414,16 @@ export function PropertyMapSection({
                 <>
                   <span aria-hidden="true">·</span>
                   <span>
-                    توجد{' '}
+                    {t.map.additionalPrefix}{' '}
                     <span className="font-semibold tabular-nums">
                       {data.totalWithoutCoordinates}
                     </span>{' '}
-                    عقارات إضافية في{' '}
+                    {t.map.additionalMiddle}{' '}
                     <Link
-                      href="/properties"
+                      href={propertiesPath}
                       className="font-semibold text-[#123D32] underline underline-offset-4 hover:text-[#C6A052]"
                     >
-                      القائمة الكاملة
+                      {t.map.fullListLink}
                     </Link>
                   </span>
                 </>
@@ -406,7 +437,7 @@ export function PropertyMapSection({
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DDD0] bg-white px-4 py-2 text-xs font-medium text-[#202923] hover:bg-[#ECE8DD] disabled:opacity-50 transition-colors whitespace-nowrap"
             >
               <RotateCcw className="size-3.5" />
-              <span>إعادة تعيين الفلاتر</span>
+              <span>{t.map.resetFilters}</span>
             </button>
           </div>
         </div>
@@ -417,9 +448,9 @@ export function PropertyMapSection({
             {loading && (
               <div
                 aria-live="polite"
-                className="absolute top-3 right-3 z-30 rounded-lg bg-[#0C2D26]/90 px-3 py-1.5 text-xs font-medium text-white shadow-md"
+                className="absolute top-3 end-3 z-30 rounded-lg bg-[#0C2D26]/90 px-3 py-1.5 text-xs font-medium text-white shadow-md"
               >
-                جاري تحديث المواقع...
+                {t.map.updatingLocations}
               </div>
             )}
 
@@ -433,14 +464,14 @@ export function PropertyMapSection({
                   className="inline-flex items-center gap-2 rounded-xl bg-[#123D32] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0C2D26]"
                 >
                   <RefreshCw className="size-3.5" />
-                  <span>إعادة المحاولة</span>
+                  <span>{t.common.retry}</span>
                 </button>
               </div>
             ) : mapLoadStatus === 'error' ? (
               <div className="h-full w-full flex flex-col items-center justify-center p-6 text-center space-y-3 bg-[#F7F5EF]">
                 <AlertCircle className="size-8 text-red-700" />
                 <p className="text-sm font-bold text-[#202923]">
-                  تعذر تحميل الخريطة التفاعلية.
+                  {t.map.loadError}
                 </p>
                 <button
                   type="button"
@@ -448,42 +479,53 @@ export function PropertyMapSection({
                   className="inline-flex items-center gap-2 rounded-xl bg-[#123D32] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0C2D26]"
                 >
                   <RefreshCw className="size-3.5" />
-                  <span>إعادة تحميل الخريطة</span>
+                  <span>{t.map.reloadMap}</span>
                 </button>
               </div>
             ) : mapLoadStatus === 'ready' && MapCanvas ? (
-              <MapRenderErrorBoundary onRetry={handleRetryMapLoad}>
+              <MapRenderErrorBoundary
+                onRetry={handleRetryMapLoad}
+                errorMessage={t.map.initError}
+                retryLabel={t.common.retry}
+              >
                 <MapCanvas
-                  items={data.items}
+                  items={localizedItems}
                   selectedId={selectedId}
+                  locale={locale}
+                  transactionTypes={catalog.transactionTypes}
                   onSelectProperty={(id) => setSelectedId(id)}
                   onNavigateSlug={(slug) =>
-                    router.push(`/properties/${encodeURIComponent(slug)}`)
+                    router.push(
+                      localizePath(
+                        `/properties/${encodeURIComponent(slug)}`,
+                        locale,
+                      ),
+                    )
                   }
                 />
               </MapRenderErrorBoundary>
             ) : (
               <div
-                aria-label="جاري تحميل الخريطة التفاعلية"
+                aria-label={t.map.loadingAria}
                 className="h-full w-full animate-pulse bg-[#ECE8DD] flex items-center justify-center text-sm font-medium text-[#58655E]"
               >
-                جاري تحميل الخريطة التفاعلية...
+                {t.map.loadingText}
               </div>
             )}
           </div>
 
           <aside
-            aria-label="قائمة العقارات المعروضة على الخريطة"
+            aria-label={t.map.sidebarAria}
             className="lg:col-span-4 flex flex-col rounded-2xl border border-[#E2DDD0] bg-[#F7F5EF] overflow-hidden lg:h-[560px]"
           >
             <div className="px-4 py-3.5 bg-[#123D32] text-white flex items-center justify-between gap-2">
-              <span className="text-sm font-bold">العقارات المحددة جغرافياً</span>
+              <span className="text-sm font-bold">{t.map.sidebarTitle}</span>
               <span className="text-xs tabular-nums text-[#C6A052] font-bold">
-                {data.items.length}
+                {localizedItems.length}
               </span>
             </div>
 
-            {loading && data.items.length === 0 ? (
+            {loading && localizedItems.length === 0 ? (
               <div className="p-4 space-y-3 animate-pulse">
                 {[0, 1, 2].map((idx) => (
                   <div
@@ -500,19 +542,19 @@ export function PropertyMapSection({
                   onClick={() => void fetchMapItems(queryString, true)}
                   className="rounded-lg bg-[#123D32] px-4 py-2 text-xs font-bold text-white"
                 >
-                  إعادة التحميل
+                  {t.common.reload}
                 </button>
               </div>
-            ) : data.items.length === 0 ? (
+            ) : localizedItems.length === 0 ? (
               <div className="p-8 text-center space-y-3 my-auto">
                 <MapPin className="size-7 mx-auto text-[#C6A052]" />
                 <h3 className="text-sm font-bold text-[#123D32]">
-                  لا توجد عقارات مطابقة بإحداثيات على الخريطة
+                  {t.map.noResultsTitle}
                 </h3>
                 <p className="text-xs text-[#58655E] leading-6">
                   {hasActiveFilters
-                    ? 'جرّب تعديل المدينة أو توسيع نطاق السعر لإظهار المزيد من المواقع.'
-                    : 'يمكنك تصفح جميع العقارات المنشورة في صفحة الكتالوج.'}
+                    ? t.map.noResultsFiltered
+                    : t.map.noResultsDefault}
                 </p>
                 {hasActiveFilters ? (
                   <button
@@ -520,21 +562,33 @@ export function PropertyMapSection({
                     onClick={handleReset}
                     className="rounded-lg bg-[#123D32] px-4 py-2 text-xs font-bold text-white hover:bg-[#0C2D26]"
                   >
-                    إعادة تعيين الفلاتر
+                    {t.map.resetFilters}
                   </button>
                 ) : (
                   <Link
-                    href="/properties"
+                    href={propertiesPath}
                     className="inline-block rounded-lg bg-[#123D32] px-4 py-2 text-xs font-bold text-white hover:bg-[#0C2D26]"
                   >
-                    تصفح العقارات
+                    {t.map.browseProperties}
                   </Link>
                 )}
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-                {data.items.map((item) => {
+                {localizedItems.map((item) => {
                   const isSelected = item.id === selectedId
+                  const txLabel = resolveTransactionBadgeLabel(
+                    item.transaction_type,
+                    item.transaction_type_code,
+                    catalog.transactionTypes,
+                    locale,
+                    t.transactions,
+                  )
+                  const detailHref = localizePath(
+                    `/properties/${item.slug}`,
+                    locale,
+                  )
+
                   return (
                     <article
                       key={item.id}
@@ -547,11 +601,13 @@ export function PropertyMapSection({
                       <button
                         type="button"
                         onClick={() => setSelectedId(item.id)}
-                        className="w-full text-right p-3 flex items-start gap-3"
+                        className="w-full text-start p-3 flex items-start gap-3"
                       >
                         <div className="relative size-18 rounded-lg overflow-hidden shrink-0 bg-[#ECE8DD]">
                           <Image
-                            src={item.cover_image || '/images/villa-benslimane.jpg'}
+                            src={
+                              item.cover_image || '/images/villa-benslimane.jpg'
+                            }
                             alt={item.title}
                             fill
                             sizes="72px"
@@ -562,11 +618,7 @@ export function PropertyMapSection({
                         <div className="flex-1 min-w-0 space-y-1">
                           <div className="flex items-center gap-1.5 text-[11px] text-[#58655E]">
                             <span className="font-semibold text-[#123D32]">
-                              {item.transaction_type_code === 'seasonal_rent'
-                                ? 'للكراء الموسمي'
-                                : item.transaction_type === 'rent'
-                                  ? 'للكراء'
-                                  : 'للبيع'}
+                              {txLabel}
                             </span>
                             <span aria-hidden="true">·</span>
                             <span className="truncate">{item.property_type}</span>
@@ -584,11 +636,15 @@ export function PropertyMapSection({
                           </p>
                           <div className="flex items-center justify-between gap-2 pt-0.5">
                             <span className="text-xs font-extrabold tabular-nums text-[#123D32]">
-                              {formatPropertyPrice(item.price, item.transaction_type)}
+                              {formatPropertyPrice(
+                                item.price,
+                                item.transaction_type,
+                                locale,
+                              )}
                             </span>
                             <span className="inline-flex items-center gap-1 text-[11px] text-[#58655E] tabular-nums">
                               <Maximize2 className="size-3" />
-                              {item.surface_area} م²
+                              {item.surface_area} {t.common.sqm}
                             </span>
                           </div>
                         </div>
@@ -596,11 +652,11 @@ export function PropertyMapSection({
 
                       <div className="px-3 pb-2.5 flex items-center justify-end">
                         <Link
-                          href={`/properties/${item.slug}`}
+                          href={detailHref}
                           className="inline-flex items-center gap-1 text-[11px] font-bold text-[#123D32] hover:text-[#C6A052] transition-colors"
                         >
-                          <span>عرض التفاصيل</span>
-                          <ArrowLeft className="size-3" />
+                          <span>{t.common.viewDetails}</span>
+                          <ArrowLeft className="size-3 ltr:rotate-180" />
                         </Link>
                       </div>
                     </article>

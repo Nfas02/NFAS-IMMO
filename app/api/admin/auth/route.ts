@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
 import {
   ADMIN_COOKIE_NAME,
   AdminSessionConfigurationError,
@@ -7,6 +8,7 @@ import {
   signLocalAdminToken,
   verifyLocalAdminCredentials,
 } from '@/lib/auth'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import {
   checkRateLimitAsync,
   getClientIp,
@@ -36,8 +38,11 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
+
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const ip = getClientIp(request)
@@ -48,9 +53,7 @@ export async function POST(request: NextRequest) {
   )
   if (!rate.allowed) {
     return NextResponse.json(
-      {
-        error: `تم تسجيل محاولات دخول متكررة. يرجى الانتظار ${rate.retryAfterSeconds} ثانية.`,
-      },
+      { error: msg.adminLoginRateLimit(rate.retryAfterSeconds) },
       { status: 429 },
     )
   }
@@ -62,7 +65,7 @@ export async function POST(request: NextRequest) {
 
     if (!email || !password) {
       return NextResponse.json(
-        { error: 'يرجى إدخال البريد الإلكتروني وكلمة المرور.' },
+        { error: msg.adminMissingCreds },
         { status: 400 },
       )
     }
@@ -72,7 +75,7 @@ export async function POST(request: NextRequest) {
       const supabase = await createSupabaseServerClient()
       if (!supabase) {
         return NextResponse.json(
-          { error: 'تعذر تهيئة اتصال المصادقة.' },
+          { error: msg.adminAuthInitError },
           { status: 500 },
         )
       }
@@ -83,20 +86,14 @@ export async function POST(request: NextRequest) {
       })
 
       if (error) {
-        return NextResponse.json(
-          { error: 'بيانات الدخول غير صحيحة.' },
-          { status: 401 },
-        )
+        return NextResponse.json({ error: msg.adminBadCreds }, { status: 401 })
       }
 
       const adminUser = await getAuthenticatedAdmin()
       if (!adminUser) {
         await supabase.auth.signOut()
         return NextResponse.json(
-          {
-            error:
-              'هذا الحساب لا يملك صلاحيات إدارية نشطة (admin أو super_admin).',
-          },
+          { error: msg.adminNoPrivileges },
           { status: 403 },
         )
       }
@@ -109,19 +106,13 @@ export async function POST(request: NextRequest) {
 
     if (!isLocalAdminAuthConfigured()) {
       return NextResponse.json(
-        {
-          error:
-            'المصادقة غير مهيأة بعد: يرجى ضبط Supabase أو متغيرات ADMIN_EMAIL و ADMIN_PASSWORD في ملف البيئة.',
-        },
+        { error: msg.adminUnconfigured },
         { status: 503 },
       )
     }
 
     if (!verifyLocalAdminCredentials(email, password)) {
-      return NextResponse.json(
-        { error: 'بيانات الدخول غير صحيحة.' },
-        { status: 401 },
-      )
+      return NextResponse.json({ error: msg.adminBadCreds }, { status: 401 })
     }
 
     const token = signLocalAdminToken(email)
@@ -130,7 +121,7 @@ export async function POST(request: NextRequest) {
       user: {
         id: 'local-admin',
         email,
-        fullName: 'مسؤول المنصة',
+        fullName: msg.adminRoleName,
         role: 'admin',
         mode: 'local-env',
       },
@@ -153,24 +144,21 @@ export async function POST(request: NextRequest) {
     if (error instanceof AdminSessionConfigurationError) {
       console.error('POST /api/admin/auth configuration error:', error.message)
       return NextResponse.json(
-        {
-          error:
-            'إعدادات جلسة الإدارة غير مكتملة في الإنتاج: يرجى ضبط ADMIN_SESSION_SECRET في متغيرات البيئة.',
-        },
+        { error: msg.adminMissingSecret },
         { status: 503 },
       )
     }
     console.error('POST /api/admin/auth failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر إتمام تسجيل الدخول.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.adminLoginFailed }, { status: 500 })
   }
 }
 
 export async function DELETE(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
+
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const supabase = await createSupabaseServerClient()

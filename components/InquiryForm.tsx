@@ -16,6 +16,11 @@ import {
   getFilteredNeighborhoods,
   getLocationsByType,
 } from '@/lib/catalog-defaults'
+import { localizePath } from '@/lib/i18n'
+import {
+  getLocalizedLocationName,
+  getLocalizedTaxonomyName,
+} from '@/lib/i18n-content'
 import { buildWhatsappUrl } from '@/lib/morocco'
 import type { InquiryType } from '@/lib/types'
 import { usePlatform } from './PlatformProvider'
@@ -29,12 +34,12 @@ interface InquiryFormProps {
   showTypeSelector?: boolean
 }
 
-const INQUIRY_OPTIONS: Array<{ value: InquiryType; label: string }> = [
-  { value: 'general', label: 'استفسار عام' },
-  { value: 'buy', label: 'شراء عقار' },
-  { value: 'rent', label: 'كراء عقار' },
-  { value: 'sell', label: 'بيع عقار أملكه' },
-  { value: 'lease_out', label: 'عرض عقار للكراء' },
+const INQUIRY_TYPE_VALUES: InquiryType[] = [
+  'general',
+  'buy',
+  'rent',
+  'sell',
+  'lease_out',
 ]
 
 const MAX_OWNER_FILE_BYTES = 4 * 1024 * 1024
@@ -63,7 +68,7 @@ export function InquiryForm({
   subtitle,
   showTypeSelector = true,
 }: InquiryFormProps) {
-  const { catalog, currentUser, settings } = usePlatform()
+  const { locale, t, catalog, currentUser, settings } = usePlatform()
 
   const dynamicCities = useMemo(
     () => getLocationsByType(catalog.locations, 'city_commune'),
@@ -92,7 +97,11 @@ export function InquiryForm({
   const [uploadProgressText, setUploadProgressText] = useState('')
   const [message, setMessage] = useState(
     propertyTitle
-      ? `أرغب في الحصول على تفاصيل إضافية ومعاينة العقار: ${propertyTitle}`
+      ? locale === 'fr'
+        ? `Je souhaite obtenir plus de détails et planifier une visite pour le bien : ${propertyTitle}`
+        : locale === 'en'
+          ? `I would like more details and to schedule a viewing for: ${propertyTitle}`
+          : `أرغب في الحصول على تفاصيل إضافية ومعاينة العقار: ${propertyTitle}`
       : '',
   )
   const [submitting, setSubmitting] = useState(false)
@@ -121,11 +130,27 @@ export function InquiryForm({
     [catalog.locations, city],
   )
 
+  const selectedCityNode = useMemo(
+    () => dynamicCities.find((c) => c.name_ar === city),
+    [dynamicCities, city],
+  )
+  const localizedCityDisplay = selectedCityNode
+    ? getLocalizedLocationName(selectedCityNode, locale)
+    : city
+
   const whatsappPhotoUrl = buildWhatsappUrl(
     settings.whatsapp || settings.phone,
-    `مرحباً فريق NFAS IMMO، أرغب في إرسال صور عقار معروض ${
-      inquiryType === 'lease_out' ? 'للكراء' : 'للبيع'
-    }${city ? ` بمدينة ${city}` : ''}.`,
+    locale === 'fr'
+      ? `Bonjour NFAS IMMO, je souhaite partager les photos d'un bien ${
+          inquiryType === 'lease_out' ? 'à louer' : 'à vendre'
+        }${localizedCityDisplay ? ` à ${localizedCityDisplay}` : ''}.`
+      : locale === 'en'
+        ? `Hello NFAS IMMO, I would like to send photos of a property ${
+            inquiryType === 'lease_out' ? 'for rent' : 'for sale'
+          }${localizedCityDisplay ? ` in ${localizedCityDisplay}` : ''}.`
+        : `مرحباً فريق NFAS IMMO، أرغب في إرسال صور عقار معروض ${
+            inquiryType === 'lease_out' ? 'للكراء' : 'للبيع'
+          }${city ? ` بمدينة ${city}` : ''}.`,
   )
 
   async function handleOwnerPhotoUpload(e: ChangeEvent<HTMLInputElement>) {
@@ -135,7 +160,11 @@ export function InquiryForm({
 
     if (!canUploadOwnerPhotos) {
       setError(
-        'يتطلب رفع الصور مباشرة تسجيل الدخول بحساب مالك أو وكيل عقاري نشط.',
+        locale === 'fr'
+          ? "L'envoi direct de photos nécessite un compte propriétaire ou agent actif."
+          : locale === 'en'
+            ? 'Direct photo uploads require signing in with an active owner or agent account.'
+            : 'يتطلب رفع الصور مباشرة تسجيل الدخول بحساب مالك أو وكيل عقاري نشط.',
       )
       input.value = ''
       return
@@ -143,7 +172,13 @@ export function InquiryForm({
 
     const remainingSlots = Math.max(0, 5 - ownerImages.length)
     if (remainingSlots === 0) {
-      setError('يمكنك إرفاق 5 صور كحد أقصى لكل عقار.')
+      setError(
+        locale === 'fr'
+          ? 'Vous pouvez joindre 5 photos maximum par bien.'
+          : locale === 'en'
+            ? 'You can attach up to 5 photos per property.'
+            : 'يمكنك إرفاق 5 صور كحد أقصى لكل عقار.',
+      )
       input.value = ''
       return
     }
@@ -151,24 +186,36 @@ export function InquiryForm({
     const selected = Array.from(files).slice(0, remainingSlots)
     for (const file of selected) {
       if (!ALLOWED_OWNER_MIMES.has(file.type)) {
-        setError('يُسمح فقط برفع صور بصيغة JPG أو PNG أو WEBP.')
+        setError(
+          locale === 'fr'
+            ? 'Seules les images JPG, PNG ou WEBP sont autorisées.'
+            : locale === 'en'
+              ? 'Only JPG, PNG, or WEBP images are allowed.'
+              : 'يُسمح فقط برفع صور بصيغة JPG أو PNG أو WEBP.',
+        )
         input.value = ''
         return
       }
       if (file.size > MAX_OWNER_FILE_BYTES) {
-        setError(`حجم الصورة "${file.name}" يتجاوز 4 ميغابايت.`)
+        setError(
+          locale === 'fr'
+            ? `Le fichier "${file.name}" dépasse 4 Mo.`
+            : locale === 'en'
+              ? `Image "${file.name}" exceeds 4 MB.`
+              : `حجم الصورة "${file.name}" يتجاوز 4 ميغابايت.`,
+        )
         input.value = ''
         return
       }
     }
 
     setUploadingPhoto(true)
-    setUploadProgressText(`جاري رفع 1 من ${selected.length}...`)
+    setUploadProgressText(t.inquiry.uploading)
     setError(null)
     try {
       const uploaded: string[] = []
       for (let i = 0; i < selected.length; i++) {
-        setUploadProgressText(`جاري رفع ${i + 1} من ${selected.length}...`)
+        setUploadProgressText(`${t.inquiry.uploading} (${i + 1}/${selected.length})`)
         const fd = new FormData()
         fd.append('file', selected[i])
         const res = await fetch('/api/upload', {
@@ -177,13 +224,13 @@ export function InquiryForm({
         })
         const data = (await res.json()) as { url?: string; error?: string }
         if (!res.ok || !data.url) {
-          throw new Error(data.error || 'تعذر رفع الصورة.')
+          throw new Error(data.error || t.inquiry.uploadError)
         }
         uploaded.push(data.url)
       }
       setOwnerImages((prev) => [...prev, ...uploaded])
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'تعذر رفع الصورة.')
+      setError(err instanceof Error ? err.message : t.inquiry.uploadError)
     } finally {
       setUploadingPhoto(false)
       setUploadProgressText('')
@@ -199,10 +246,10 @@ export function InquiryForm({
 
     const roomNotes: string[] = []
     if (showRoomsInputs && bedrooms.trim()) {
-      roomNotes.push(`الغرف: ${bedrooms.trim()}`)
+      roomNotes.push(`${t.propertyDetail.bedrooms}: ${bedrooms.trim()}`)
     }
     if (showRoomsInputs && bathrooms.trim()) {
-      roomNotes.push(`الحمامات: ${bathrooms.trim()}`)
+      roomNotes.push(`${t.propertyDetail.bathrooms}: ${bathrooms.trim()}`)
     }
     const composedMessage =
       isOwnerSubmission && roomNotes.length > 0
@@ -214,6 +261,7 @@ export function InquiryForm({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          locale,
           customer_name: customerName,
           phone,
           email,
@@ -237,9 +285,9 @@ export function InquiryForm({
       })
       const data = (await res.json()) as { error?: string; message?: string }
       if (!res.ok) {
-        setError(data.error || 'تعذر إرسال الطلب. يرجى التحقق من البيانات.')
+        setError(data.error || t.inquiry.errorDefault)
       } else {
-        setSuccess(data.message || 'تم استلام طلبك بنجاح.')
+        setSuccess(data.message || t.inquiry.successDefault)
         setCustomerName('')
         setPhone('')
         setEmail('')
@@ -253,7 +301,7 @@ export function InquiryForm({
         if (!propertyTitle) setMessage('')
       }
     } catch {
-      setError('حدث خطأ في الاتصال بالخادم. يرجى المحاولة لاحقاً.')
+      setError(t.common.connectionError)
     } finally {
       setSubmitting(false)
     }
@@ -276,21 +324,21 @@ export function InquiryForm({
       {showTypeSelector && (
         <div className="space-y-2">
           <span className="block text-xs font-semibold text-[#58655E]">
-            نوع الطلب
+            {t.admin.inquiries.headers.type}
           </span>
           <div className="flex flex-wrap gap-2">
-            {INQUIRY_OPTIONS.map((opt) => (
+            {INQUIRY_TYPE_VALUES.map((val) => (
               <button
-                key={opt.value}
+                key={val}
                 type="button"
-                onClick={() => setInquiryType(opt.value)}
+                onClick={() => setInquiryType(val)}
                 className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-                  inquiryType === opt.value
+                  inquiryType === val
                     ? 'bg-[#123D32] text-white'
                     : 'bg-[#F7F5EF] text-[#202923] hover:bg-[#ECE8DD]'
                 }`}
               >
-                {opt.label}
+                {t.inquiryTypes[val]}
               </button>
             ))}
           </div>
@@ -299,40 +347,40 @@ export function InquiryForm({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="space-y-1.5 text-xs font-medium text-[#58655E]">
-          <span>الاسم الكامل *</span>
+          <span>{t.inquiry.fullNameLabel}</span>
           <input
             type="text"
             required
             value={customerName}
             onChange={(e) => setCustomerName(e.target.value)}
-            placeholder="الاسم والنسب"
+            placeholder={t.inquiry.fullNamePlaceholder}
             className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-[#202923] outline-none focus:border-[#123D32]"
           />
         </label>
 
         <label className="space-y-1.5 text-xs font-medium text-[#58655E]">
-          <span>رقم الهاتف / واتساب *</span>
+          <span>{t.inquiry.phoneLabel}</span>
           <input
             type="tel"
             required
             dir="ltr"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
-            placeholder="+212 6 00 00 00 00"
-            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+            placeholder={t.inquiry.phonePlaceholder}
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
           />
         </label>
       </div>
 
       <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
-        <span>البريد الإلكتروني (اختياري)</span>
+        <span>{t.inquiry.emailLabel}</span>
         <input
           type="email"
           dir="ltr"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="name@example.com"
-          className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+          placeholder={t.inquiry.emailPlaceholder}
+          className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
         />
       </label>
 
@@ -340,27 +388,48 @@ export function InquiryForm({
         <div className="rounded-xl bg-[#F7F5EF] border border-[#E2DDD0] p-4 space-y-4">
           <div className="space-y-1.5">
             <p className="text-xs font-bold text-[#123D32]">
-              مواصفات العقار المراد عرضه (
-              {inquiryType === 'sell' ? 'للبيع' : 'للكراء'})
+              {t.inquiry.ownerSectionHeading} (
+              {inquiryType === 'sell'
+                ? t.transactions.sale
+                : t.transactions.rent}
+              )
             </p>
             <p className="flex items-start gap-1.5 text-[11px] leading-5 text-[#58655E]">
               <Info className="size-3.5 text-[#C6A052] shrink-0 mt-0.5" />
               <span>
-                ترسل بيانات العقار وصوره إلى فريق الإدارة للمراجعة والتواصل معك لتحديد الموقع ونشره في الكتالوج العام.
+                {locale === 'fr'
+                  ? 'Les détails et photos de votre bien sont transmis à notre équipe pour révision, géolocalisation et publication.'
+                  : locale === 'en'
+                    ? 'Your property details and photos are sent to our advisory team for review, map placement, and publication.'
+                    : 'ترسل بيانات العقار وصوره إلى فريق الإدارة للمراجعة والتواصل معك لتحديد الموقع ونشره في الكتالوج العام.'}
               </span>
             </p>
           </div>
 
           <label className="block space-y-1 text-xs font-medium text-[#58655E]">
-            <span>عنوان مختصر مقترح للعقار (اختياري)</span>
+            <span>
+              {locale === 'fr'
+                ? 'Titre court proposé (optionnel)'
+                : locale === 'en'
+                  ? 'Proposed short title (optional)'
+                  : 'عنوان مختصر مقترح للعقار (اختياري)'}
+            </span>
             <input
               type="text"
               value={ownerTitle}
               onChange={(e) => setOwnerTitle(e.target.value)}
               placeholder={
-                inquiryType === 'lease_out'
-                  ? 'مثال: شقة مفروشة للكراء قرب الشاطئ'
-                  : 'مثال: فيلا حديثة بحديقة في بنسليمان'
+                locale === 'fr'
+                  ? inquiryType === 'lease_out'
+                    ? 'Ex : Appartement meublé à louer proche plage'
+                    : 'Ex : Villa moderne avec jardin à Benslimane'
+                  : locale === 'en'
+                    ? inquiryType === 'lease_out'
+                      ? 'e.g., Furnished apartment for rent near beach'
+                      : 'e.g., Modern villa with garden in Benslimane'
+                    : inquiryType === 'lease_out'
+                      ? 'مثال: شقة مفروشة للكراء قرب الشاطئ'
+                      : 'مثال: فيلا حديثة بحديقة في بنسليمان'
               }
               className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32]"
             />
@@ -368,7 +437,7 @@ export function InquiryForm({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-xs font-medium text-[#58655E]">
-              <span>نوع العقار *</span>
+              <span>{t.inquiry.propertyTypeLabel}</span>
               <select
                 value={propertyType}
                 onChange={(e) => setPropertyType(e.target.value)}
@@ -376,14 +445,14 @@ export function InquiryForm({
               >
                 {catalog.propertyTypes.map((pt) => (
                   <option key={pt.id} value={pt.name_ar}>
-                    {pt.name_ar}
+                    {getLocalizedTaxonomyName(pt, 'property_types', locale)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label className="space-y-1 text-xs font-medium text-[#58655E]">
-              <span>المدينة *</span>
+              <span>{t.inquiry.cityLabel}</span>
               <select
                 value={city}
                 onChange={(e) => {
@@ -394,37 +463,37 @@ export function InquiryForm({
               >
                 {dynamicCities.map((c) => (
                   <option key={c.id} value={c.name_ar}>
-                    {c.name_ar}
+                    {getLocalizedLocationName(c, locale)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label className="space-y-1 text-xs font-medium text-[#58655E]">
-              <span>الحي أو المنطقة</span>
+              <span>{t.inquiry.neighborhoodLabel}</span>
               <input
                 type="text"
                 list="owner-neighborhoods"
                 value={neighborhood}
                 onChange={(e) => setNeighborhood(e.target.value)}
-                placeholder="مثال: طريق الغابة"
+                placeholder={t.inquiry.selectNeighborhood}
                 className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32]"
               />
               <datalist id="owner-neighborhoods">
                 {cityNeighborhoods.map((n) => (
-                  <option key={n.id} value={n.name_ar} />
+                  <option key={n.id} value={getLocalizedLocationName(n, locale)} />
                 ))}
               </datalist>
             </label>
 
             <label className="space-y-1 text-xs font-medium text-[#58655E]">
-              <span>المساحة التقريبية (م²)</span>
+              <span>{t.inquiry.surfaceLabel}</span>
               <input
                 type="number"
                 min={0}
                 value={surfaceArea}
                 onChange={(e) => setSurfaceArea(e.target.value)}
-                placeholder="مثال: 220"
+                placeholder="220"
                 className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm tabular-nums text-[#202923] outline-none focus:border-[#123D32]"
               />
             </label>
@@ -432,27 +501,27 @@ export function InquiryForm({
             {showRoomsInputs && (
               <>
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>عدد الغرف (اختياري)</span>
+                  <span>{t.propertyDetail.bedrooms}</span>
                   <input
                     type="number"
                     min={0}
                     max={50}
                     value={bedrooms}
                     onChange={(e) => setBedrooms(e.target.value)}
-                    placeholder="مثال: 3"
+                    placeholder="3"
                     className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm tabular-nums text-[#202923] outline-none focus:border-[#123D32]"
                   />
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>عدد الحمامات (اختياري)</span>
+                  <span>{t.propertyDetail.bathrooms}</span>
                   <input
                     type="number"
                     min={0}
                     max={50}
                     value={bathrooms}
                     onChange={(e) => setBathrooms(e.target.value)}
-                    placeholder="مثال: 2"
+                    placeholder="2"
                     className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm tabular-nums text-[#202923] outline-none focus:border-[#123D32]"
                   />
                 </label>
@@ -460,19 +529,13 @@ export function InquiryForm({
             )}
 
             <label className="sm:col-span-2 space-y-1 text-xs font-medium text-[#58655E]">
-              <span>
-                {inquiryType === 'lease_out'
-                  ? 'الإيجار الشهري المقترح (د.م. / شهر)'
-                  : 'السعر المقترح للبيع (د.م.)'}
-              </span>
+              <span>{t.inquiry.askingPriceLabel}</span>
               <input
                 type="number"
                 min={0}
                 value={askingPrice}
                 onChange={(e) => setAskingPrice(e.target.value)}
-                placeholder={
-                  inquiryType === 'lease_out' ? 'مثال: 6500' : 'مثال: 1450000'
-                }
+                placeholder={inquiryType === 'lease_out' ? '6500' : '1450000'}
                 className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm tabular-nums text-[#202923] outline-none focus:border-[#123D32]"
               />
             </label>
@@ -483,14 +546,14 @@ export function InquiryForm({
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[#58655E]">
-                    صور العقار الأولية (اختياري، حتى 5 صور)
+                    {t.inquiry.photosLabel}
                   </span>
                   <label className="inline-flex items-center gap-1.5 rounded-lg bg-[#123D32] px-3 py-2 text-xs font-bold text-white cursor-pointer hover:bg-[#0C2D26]">
                     <Upload className="size-3.5" />
                     <span>
                       {uploadingPhoto
-                        ? uploadProgressText || 'جاري الرفع...'
-                        : 'إرفاق صور'}
+                        ? uploadProgressText || t.inquiry.uploading
+                        : t.inquiry.uploadButton}
                     </span>
                     <input
                       type="file"
@@ -512,7 +575,7 @@ export function InquiryForm({
                       >
                         <Image
                           src={url}
-                          alt={`صورة العقار ${idx + 1}`}
+                          alt={`${t.inquiry.propertyImageAlt} ${idx + 1}`}
                           fill
                           sizes="64px"
                           referrerPolicy="no-referrer"
@@ -525,8 +588,8 @@ export function InquiryForm({
                               prev.filter((_, i) => i !== idx),
                             )
                           }
-                          aria-label="حذف الصورة"
-                          className="absolute top-0.5 left-0.5 rounded bg-black/70 p-0.5 text-white hover:bg-red-700"
+                          aria-label={t.inquiry.removeImageAria}
+                          className="absolute top-0.5 end-0.5 rounded bg-black/70 p-0.5 text-white hover:bg-red-700"
                         >
                           <Trash2 className="size-3" />
                         </button>
@@ -538,18 +601,29 @@ export function InquiryForm({
             ) : (
               <div className="rounded-xl border border-[#E2DDD0] bg-white px-3.5 py-3 space-y-2">
                 <p className="text-xs font-semibold text-[#123D32]">
-                  إرفاق صور العقار محمي للمعلنين المسجلين
+                  {locale === 'fr'
+                    ? 'L’ajout direct de photos est réservé aux annonceurs connectés'
+                    : locale === 'en'
+                      ? 'Direct photo upload is reserved for signed-in property owners & agents'
+                      : 'إرفاق صور العقار محمي للمعلنين المسجلين'}
                 </p>
                 <p className="text-[11px] leading-5 text-[#58655E]">
-                  يمكنك إرسال تفاصيل عقارك الآن، وسيتواصل معك فريق NFAS IMMO لاستلام الصور عبر واتساب، أو يمكنك تسجيل الدخول بحساب مالك/وكيل لرفع الصور مباشرة.
+                  {locale === 'fr'
+                    ? 'Vous pouvez envoyer les informations de votre bien dès maintenant : notre équipe vous contactera par WhatsApp pour récupérer les photos, ou connectez-vous avec un compte propriétaire/agence.'
+                    : locale === 'en'
+                      ? 'You can submit your property details now and our team will reach out via WhatsApp to collect photos, or sign in with an owner/agent account to upload them directly.'
+                      : 'يمكنك إرسال تفاصيل عقارك الآن، وسيتواصل معك فريق NFAS IMMO لاستلام الصور عبر واتساب، أو يمكنك تسجيل الدخول بحساب مالك/وكيل لرفع الصور مباشرة.'}
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <Link
-                    href="/auth/login?next=%2F%23contact"
+                    href={localizePath(
+                      `/auth/login?next=${encodeURIComponent(localizePath('/#contact', locale))}`,
+                      locale,
+                    )}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#123D32] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0C2D26] transition-colors"
                   >
                     <LogIn className="size-3.5" />
-                    <span>تسجيل الدخول لرفع الصور</span>
+                    <span>{t.nav.login}</span>
                   </Link>
                   <a
                     href={whatsappPhotoUrl}
@@ -558,7 +632,7 @@ export function InquiryForm({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-1.5 text-[11px] font-semibold text-[#123D32] hover:border-[#123D32] transition-colors"
                   >
                     <MessageCircle className="size-3.5 text-[#123D32]" />
-                    <span>إرسال الصور عبر واتساب</span>
+                    <span>{t.overlays.whatsappLabel}</span>
                   </a>
                 </div>
               </div>
@@ -568,7 +642,7 @@ export function InquiryForm({
       )}
 
       <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
-        <span>تفاصيل الطلب أو العقار *</span>
+        <span>{t.inquiry.messageLabel}</span>
         <textarea
           required
           rows={4}
@@ -576,8 +650,8 @@ export function InquiryForm({
           onChange={(e) => setMessage(e.target.value)}
           placeholder={
             isOwnerSubmission
-              ? 'اذكر حالة العقار، الطابق أو الواجهة، الوضعية القانونية (محفظ/غير محفظ)، وأي تفاصيل إضافية...'
-              : 'اكتب استفسارك أو الموعد المناسب للمعاينة...'
+              ? t.inquiry.messageOwnerPlaceholder
+              : t.inquiry.messageGeneralPlaceholder
           }
           className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-[#202923] outline-none focus:border-[#123D32]"
         />
@@ -609,11 +683,7 @@ export function InquiryForm({
       >
         <Send className="size-4" />
         <span>
-          {submitting
-            ? 'جاري الإرسال...'
-            : isOwnerSubmission
-              ? 'إرسال عرض العقار للمراجعة'
-              : 'إرسال الطلب الآن'}
+          {submitting ? t.inquiry.submitting : t.inquiry.submitBtn}
         </span>
       </button>
     </form>

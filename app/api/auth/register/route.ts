@@ -1,4 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
+import { localizePath } from '@/lib/i18n'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import { isPublicRegistrableRole } from '@/lib/permissions'
 import {
   checkRateLimitAsync,
@@ -19,17 +22,18 @@ import {
 } from '@/lib/validation'
 
 export async function POST(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
+
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const ip = getClientIp(request)
   const rate = await checkRateLimitAsync(`auth-register:${ip}`, 8, 10 * 60 * 1000)
   if (!rate.allowed) {
     return NextResponse.json(
-      {
-        error: `تم تسجيل محاولات متكررة لإنشاء حساب. يرجى الانتظار ${rate.retryAfterSeconds} ثانية.`,
-      },
+      { error: msg.authRegisterRateLimit(rate.retryAfterSeconds) },
       { status: 429 },
     )
   }
@@ -48,68 +52,44 @@ export async function POST(request: NextRequest) {
       80,
     )
 
-    // Strict server-side role guard: admin / super_admin can NEVER self-register
     if (!isPublicRegistrableRole(requestedRole)) {
-      return NextResponse.json(
-        {
-          error:
-            'نوع الحساب المختار غير مسموح به عبر التسجيل العام. الأدوار المتاحة هي: عميل، مالك عقار، أو وكيل عقاري.',
-        },
-        { status: 403 },
-      )
+      return NextResponse.json({ error: msg.authRoleNotAllowed }, { status: 403 })
     }
 
     if (fullName.length < 2) {
-      return NextResponse.json(
-        { error: 'يرجى إدخال الاسم الكامل (حرفان على الأقل).' },
-        { status: 400 },
-      )
+      return NextResponse.json({ error: msg.authFullNameRequired }, { status: 400 })
     }
 
     if (!isRequiredEmailValid(email)) {
-      return NextResponse.json(
-        { error: 'يرجى إدخال بريد إلكتروني صحيح.' },
-        { status: 400 },
-      )
+      return NextResponse.json({ error: msg.authEmailInvalid }, { status: 400 })
     }
 
     if (phone && !isValidPhone(phone)) {
-      return NextResponse.json(
-        { error: 'رقم الهاتف المدخل غير صالح.' },
-        { status: 400 },
-      )
+      return NextResponse.json({ error: msg.authPhoneInvalid }, { status: 400 })
     }
 
-    const passwordError = validateAuthPassword(password)
+    const passwordError = validateAuthPassword(password, locale)
     if (passwordError) {
       return NextResponse.json({ error: passwordError }, { status: 400 })
     }
 
     const env = getSupabaseEnv()
     if (!env.configured) {
-      return NextResponse.json(
-        {
-          error:
-            'إنشاء الحسابات يتطلب ربط Supabase Auth في إعدادات البيئة أولاً (الوضع الحالي: local-demo).',
-        },
-        { status: 503 },
-      )
+      return NextResponse.json({ error: msg.authNotConfigured }, { status: 503 })
     }
 
     const supabase = await createSupabaseServerClient()
     if (!supabase) {
-      return NextResponse.json(
-        { error: 'تعذر تهيئة خدمة المصادقة حالياً.' },
-        { status: 503 },
-      )
+      return NextResponse.json({ error: msg.authUnavailable }, { status: 503 })
     }
 
     const origin = resolveRequestOrigin(request)
+    const redirectNext = localizePath('/', locale)
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
-        emailRedirectTo: `${origin}/auth/callback?next=/`,
+        emailRedirectTo: `${origin}/auth/callback?next=${encodeURIComponent(redirectNext)}`,
         data: {
           full_name: fullName,
           phone,
@@ -120,20 +100,13 @@ export async function POST(request: NextRequest) {
     })
 
     if (error) {
-      const msg = error.message.toLowerCase()
-      if (msg.includes('already registered') || msg.includes('already exists')) {
-        return NextResponse.json(
-          { error: 'هذا البريد الإلكتروني مسجل مسبقاً. يمكنك تسجيل الدخول أو استعادة كلمة المرور.' },
-          { status: 409 },
-        )
+      const m = error.message.toLowerCase()
+      if (m.includes('already registered') || m.includes('already exists')) {
+        return NextResponse.json({ error: msg.authEmailExists }, { status: 409 })
       }
-      return NextResponse.json(
-        { error: 'تعذر إنشاء الحساب. يرجى مراجعة البيانات والمحاولة مجدداً.' },
-        { status: 400 },
-      )
+      return NextResponse.json({ error: msg.authRegisterFailed }, { status: 400 })
     }
 
-    // Seed initial unverified agent profile when registering as an agent (never verified automatically)
     if (requestedRole === 'agent' && data.user?.id) {
       const adminClient = createSupabaseAdminClient()
       if (adminClient) {
@@ -156,16 +129,13 @@ export async function POST(request: NextRequest) {
         requiresEmailConfirmation,
         role: requestedRole,
         message: requiresEmailConfirmation
-          ? 'تم إنشاء حسابك بنجاح. يرجى تفقد بريدك الإلكتروني لتفعيل الحساب قبل تسجيل الدخول.'
-          : 'تم إنشاء حسابك وتسجيل الدخول بنجاح.',
+          ? msg.authRegisterConfirmEmail
+          : msg.authRegisterSuccess,
       },
       { status: 201 },
     )
   } catch (error) {
     console.error('POST /api/auth/register failed:', error)
-    return NextResponse.json(
-      { error: 'حدث خطأ أثناء إنشاء الحساب. يرجى المحاولة لاحقاً.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.authRegisterError }, { status: 500 })
   }
 }

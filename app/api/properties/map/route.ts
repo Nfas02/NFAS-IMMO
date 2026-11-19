@@ -1,4 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import { listMapProperties } from '@/lib/repository'
 import { DatabaseConfigurationError } from '@/lib/supabase-server'
 import { sanitizeText } from '@/lib/validation'
@@ -10,6 +12,7 @@ function parseNum(val: string | null): number | null {
 }
 
 export async function GET(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   try {
     const sp = request.nextUrl.searchParams
     const transaction = sanitizeText(sp.get('transaction'), 40)
@@ -38,9 +41,6 @@ export async function GET(request: NextRequest) {
       )
     }
     console.error('GET /api/properties/map failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر تحميل العقارات على الخريطة حالياً.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.mapLoadFailed }, { status: 500 })
   }
 }

@@ -1,5 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
 import { getAuthenticatedAdmin } from '@/lib/auth'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import {
   deleteInquiryAdmin,
   listInquiriesAdmin,
@@ -18,10 +20,11 @@ const VALID_STATUSES: InquiryStatus[] = [
   'archived',
 ]
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
@@ -32,21 +35,19 @@ export async function GET() {
       return NextResponse.json({ error: error.message }, { status: 503 })
     }
     console.error('GET /api/admin/inquiries failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر تحميل قائمة الاستفسارات.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.inquiryLoadFailed }, { status: 500 })
   }
 }
 
 export async function PATCH(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
@@ -56,43 +57,38 @@ export async function PATCH(request: NextRequest) {
 
     if (!id || !VALID_STATUSES.includes(status)) {
       return NextResponse.json(
-        { error: 'بيانات تحديث الاستفسار غير صالحة.' },
+        { error: msg.inquiryInvalidUpdate },
         { status: 400 },
       )
     }
 
     const updated = await updateInquiryStatusAdmin(id, status)
     if (!updated) {
-      return NextResponse.json(
-        { error: 'الاستفسار غير موجود.' },
-        { status: 404 },
-      )
+      return NextResponse.json({ error: msg.inquiryNotFound }, { status: 404 })
     }
 
     return NextResponse.json({
       inquiry: updated,
-      message: 'تم تحديث حالة الاستفسار.',
+      message: msg.inquiryUpdated,
     })
   } catch (error) {
     if (error instanceof DatabaseConfigurationError) {
       return NextResponse.json({ error: error.message }, { status: 503 })
     }
     console.error('PATCH /api/admin/inquiries failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر تحديث حالة الاستفسار.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.inquiryUpdateFailed }, { status: 500 })
   }
 }
 
 export async function DELETE(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const admin = await getAuthenticatedAdmin()
   if (!admin) {
-    return NextResponse.json({ error: 'غير مصرح بالوصول.' }, { status: 401 })
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
   }
 
   try {
@@ -108,31 +104,25 @@ export async function DELETE(request: NextRequest) {
 
     if (!id) {
       return NextResponse.json(
-        { error: 'معرف الطلب مطلوب للحذف.' },
+        { error: msg.inquiryIdRequired },
         { status: 400 },
       )
     }
 
     const removed = await deleteInquiryAdmin(id)
     if (!removed) {
-      return NextResponse.json(
-        { error: 'الطلب غير موجود.' },
-        { status: 404 },
-      )
+      return NextResponse.json({ error: msg.inquiryNotFound }, { status: 404 })
     }
 
     return NextResponse.json({
       deleted: true,
-      message: 'تم حذف الطلب بنجاح.',
+      message: msg.inquiryDeleted,
     })
   } catch (error) {
     if (error instanceof DatabaseConfigurationError) {
       return NextResponse.json({ error: error.message }, { status: 503 })
     }
     console.error('DELETE /api/admin/inquiries failed:', error)
-    return NextResponse.json(
-      { error: 'تعذر حذف الطلب.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.inquiryDeleteFailed }, { status: 500 })
   }
 }

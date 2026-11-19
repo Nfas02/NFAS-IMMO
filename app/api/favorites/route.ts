@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
 import { cookies } from 'next/headers'
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import {
   FavoritePropertyUnavailableError,
   getFavoritesForSession,
@@ -16,7 +18,8 @@ import { sanitizeText } from '@/lib/validation'
 
 const FAV_COOKIE = 'nfas_fav_token'
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   try {
     const cookieStore = await cookies()
     const token = cookieStore.get(FAV_COOKIE)?.value ?? null
@@ -39,31 +42,29 @@ export async function GET() {
     }
     console.error('GET /api/favorites failed:', error)
     return NextResponse.json(
-      { error: 'تعذر تحميل قائمة المفضلة حالياً.' },
+      { error: msg.favLoadFailed },
       { status: 500, headers: { 'Cache-Control': 'no-store' } },
     )
   }
 }
 
 export async function POST(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const ip = getClientIp(request)
   const rate = await checkRateLimitAsync(`fav:${ip}`, 40, 60 * 1000)
   if (!rate.allowed) {
-    return NextResponse.json(
-      { error: 'تم تجاوز الحد المسموح. يرجى الانتظار قليلاً.' },
-      { status: 429 },
-    )
+    return NextResponse.json({ error: msg.favRateLimit }, { status: 429 })
   }
 
   try {
     const body = (await request.json()) as Record<string, unknown>
     const propertyId = sanitizeText(body.propertyId, 100)
     if (!propertyId) {
-      return NextResponse.json({ error: 'معرف العقار غير صالح.' }, { status: 400 })
+      return NextResponse.json({ error: msg.favInvalidId }, { status: 400 })
     }
 
     const cookieStore = await cookies()
@@ -99,7 +100,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof FavoritePropertyUnavailableError) {
       return NextResponse.json(
-        { error: error.message },
+        { error: msg.propertyPublicNotFound },
         { status: 404, headers: { 'Cache-Control': 'no-store' } },
       )
     }
@@ -111,7 +112,7 @@ export async function POST(request: NextRequest) {
     }
     console.error('POST /api/favorites failed:', error)
     return NextResponse.json(
-      { error: 'تعذر تحديث قائمة المفضلة.' },
+      { error: msg.favUpdateFailed },
       { status: 500, headers: { 'Cache-Control': 'no-store' } },
     )
   }

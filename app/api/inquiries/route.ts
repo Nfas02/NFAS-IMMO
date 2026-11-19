@@ -1,4 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import { createInquiry } from '@/lib/repository'
 import {
   checkRateLimitAsync,
@@ -9,24 +11,25 @@ import { DatabaseConfigurationError } from '@/lib/supabase-server'
 import { validateInquiryPayload } from '@/lib/validation'
 
 export async function POST(request: NextRequest) {
+  const locale = getApiRequestLocale(request)
+  const msg = getApiMessages(locale)
+
   if (!verifySameOrigin(request)) {
-    return NextResponse.json({ error: 'طلب غير مصرح به.' }, { status: 403 })
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
   }
 
   const ip = getClientIp(request)
   const rate = await checkRateLimitAsync(`inquiry:${ip}`, 10, 60 * 1000)
   if (!rate.allowed) {
     return NextResponse.json(
-      {
-        error: `تم إرسال عدد كبير من الطلبات. يرجى المحاولة بعد ${rate.retryAfterSeconds} ثانية.`,
-      },
+      { error: msg.inquiryRateLimit(rate.retryAfterSeconds) },
       { status: 429 },
     )
   }
 
   try {
     const body = (await request.json()) as Record<string, unknown>
-    const validated = validateInquiryPayload(body)
+    const validated = validateInquiryPayload(body, locale)
     if ('error' in validated) {
       return NextResponse.json({ error: validated.error }, { status: 400 })
     }
@@ -38,9 +41,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         inquiry,
-        message: isOwnerOffer
-          ? 'تم استلام طلب عرض عقارك بنجاح! سيقوم فريق NFAS IMMO بمراجعة المواصفات والتواصل معك قريباً لإتمام النشر.'
-          : 'تم استلام طلبك بنجاح، سيتواصل معك فريق NFAS IMMO قريباً.',
+        message: isOwnerOffer ? msg.inquirySuccessOwner : msg.inquirySuccessGeneral,
       },
       { status: 201 },
     )
@@ -52,9 +53,6 @@ export async function POST(request: NextRequest) {
       )
     }
     console.error('POST /api/inquiries failed:', error)
-    return NextResponse.json(
-      { error: 'حدث خطأ أثناء حفظ طلبك. يرجى المحاولة لاحقاً.' },
-      { status: 500 },
-    )
+    return NextResponse.json({ error: msg.inquirySaveFailed }, { status: 500 })
   }
 }

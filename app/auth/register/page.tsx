@@ -13,37 +13,38 @@ import {
 } from 'lucide-react'
 import { AuthCardLayout } from '@/components/auth/AuthCardLayout'
 import { usePlatform } from '@/components/PlatformProvider'
+import { LOCALE_HEADER_NAME, localizePath } from '@/lib/i18n'
 import type { PublicRegistrableRole } from '@/lib/types'
-
-const ROLE_OPTIONS: Array<{
-  value: PublicRegistrableRole
-  title: string
-  description: string
-  icon: typeof User
-}> = [
-  {
-    value: 'client',
-    title: 'باحث عن عقار (عميل)',
-    description: 'لحفظ المفضلات ومتابعة طلبات الشراء والكراء.',
-    icon: User,
-  },
-  {
-    value: 'owner',
-    title: 'مالك عقار',
-    description: 'لعرض عقاراتك الشخصية للبيع أو الكراء بعد المراجعة.',
-    icon: Building2,
-  },
-  {
-    value: 'agent',
-    title: 'وكيل / وكالة عقارية',
-    description: 'لإدارة إعلانات احترافية (التوثيق يخضع لمراجعة الإدارة).',
-    icon: Briefcase,
-  },
-]
 
 export default function RegisterPage() {
   const router = useRouter()
-  const { refreshAuth } = usePlatform()
+  const { locale, refreshAuth, t } = usePlatform()
+
+  const roleOptions: Array<{
+    value: PublicRegistrableRole
+    title: string
+    description: string
+    icon: typeof User
+  }> = [
+    {
+      value: 'client',
+      title: t.auth.roles.client.title,
+      description: t.auth.roles.client.description,
+      icon: User,
+    },
+    {
+      value: 'owner',
+      title: t.auth.roles.owner.title,
+      description: t.auth.roles.owner.description,
+      icon: Building2,
+    },
+    {
+      value: 'agent',
+      title: t.auth.roles.agent.title,
+      description: t.auth.roles.agent.description,
+      icon: Briefcase,
+    },
+  ]
 
   const [role, setRole] = useState<PublicRegistrableRole>('client')
   const [fullName, setFullName] = useState('')
@@ -64,7 +65,7 @@ export default function RegisterPage() {
     setSuccess(null)
 
     if (password !== confirmPassword) {
-      setError('كلمتا المرور غير متطابقتين.')
+      setError(t.auth.passwordMismatch)
       return
     }
 
@@ -72,7 +73,10 @@ export default function RegisterPage() {
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [LOCALE_HEADER_NAME]: locale,
+        },
         body: JSON.stringify({
           full_name: fullName,
           email,
@@ -95,18 +99,18 @@ export default function RegisterPage() {
       }
 
       if (!res.ok) {
-        setError(data.error || 'تعذر إنشاء الحساب. يرجى مراجعة البيانات.')
+        setError(data.error || t.auth.registerErrorDefault)
         return
       }
 
-      setSuccess(data.message || 'تم إنشاء حسابك بنجاح.')
+      setSuccess(data.message || t.auth.registerSuccessDefault)
       if (!data.requiresEmailConfirmation) {
         await refreshAuth()
-        router.push('/')
+        router.push(localizePath('/', locale))
         router.refresh()
       }
     } catch {
-      setError('حدث خطأ في الاتصال بالخادم. يرجى المحاولة لاحقاً.')
+      setError(t.common.connectionError)
     } finally {
       setLoading(false)
     }
@@ -114,21 +118,21 @@ export default function RegisterPage() {
 
   return (
     <AuthCardLayout
-      title="إنشاء حساب جديد"
-      subtitle="اختر نوع حسابك للانضمام إلى منصة NFAS IMMO العقارية في المغرب."
+      title={t.auth.registerTitle}
+      subtitle={t.auth.registerSubtitle}
       footerLink={{
-        text: 'لديك حساب بالفعل؟',
-        linkLabel: 'تسجيل الدخول',
+        text: t.auth.haveAccountText,
+        linkLabel: t.auth.loginBtn,
         href: '/auth/login',
       }}
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <div className="space-y-2">
           <span className="block text-xs font-bold text-[#123D32]">
-            نوع الحساب *
+            {t.auth.accountTypeLabel}
           </span>
           <div className="grid gap-2.5 sm:grid-cols-3">
-            {ROLE_OPTIONS.map((opt) => {
+            {roleOptions.map((opt) => {
               const Icon = opt.icon
               const selected = role === opt.value
               return (
@@ -136,7 +140,7 @@ export default function RegisterPage() {
                   key={opt.value}
                   type="button"
                   onClick={() => setRole(opt.value)}
-                  className={`rounded-xl border p-3 text-right transition-colors space-y-1 ${
+                  className={`rounded-xl border p-3 text-start transition-colors space-y-1 ${
                     selected
                       ? 'border-[#123D32] bg-[#123D32]/5 ring-1 ring-[#123D32]'
                       : 'border-[#E2DDD0] bg-[#F7F5EF]/50 hover:border-[#C6A052]'
@@ -157,20 +161,20 @@ export default function RegisterPage() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="space-y-1.5 text-xs font-medium text-[#58655E]">
-            <span>الاسم الكامل *</span>
+            <span>{t.auth.fullNameLabel}</span>
             <input
               type="text"
               required
               autoComplete="name"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="الاسم والنسب"
+              placeholder={t.auth.fullNamePlaceholder}
               className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-[#202923] outline-none focus:border-[#123D32]"
             />
           </label>
 
           <label className="space-y-1.5 text-xs font-medium text-[#58655E]">
-            <span>رقم الهاتف / واتساب</span>
+            <span>{t.auth.phoneLabel}</span>
             <input
               type="tel"
               dir="ltr"
@@ -178,7 +182,7 @@ export default function RegisterPage() {
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="+212 6 00 00 00 00"
-              className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+              className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
             />
           </label>
         </div>
@@ -186,28 +190,28 @@ export default function RegisterPage() {
         {role === 'agent' && (
           <div className="rounded-xl bg-[#F7F5EF] border border-[#E2DDD0] p-4 space-y-3">
             <p className="text-xs font-bold text-[#123D32]">
-              بيانات الوكالة العقارية (اختياري الآن — يخضع التوثيق لمراجعة الإدارة)
+              {t.auth.agencySectionNote}
             </p>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                <span>اسم الوكالة العقارية</span>
+                <span>{t.auth.agencyNameLabel}</span>
                 <input
                   type="text"
                   value={agencyName}
                   onChange={(e) => setAgencyName(e.target.value)}
-                  placeholder="مثال: وكالة الأفق للعقار"
+                  placeholder={t.auth.agencyNamePlaceholder}
                   className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32]"
                 />
               </label>
               <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                <span>رقم السجل التجاري (RC)</span>
+                <span>{t.auth.rcLabel}</span>
                 <input
                   type="text"
                   dir="ltr"
                   value={licenseNumber}
                   onChange={(e) => setLicenseNumber(e.target.value)}
                   placeholder="RC-000000"
-                  className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+                  className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
                 />
               </label>
             </div>
@@ -215,7 +219,7 @@ export default function RegisterPage() {
         )}
 
         <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
-          <span>البريد الإلكتروني *</span>
+          <span>{t.auth.emailLabel}</span>
           <input
             type="email"
             required
@@ -223,8 +227,8 @@ export default function RegisterPage() {
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@example.com"
-            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+            placeholder={t.auth.emailPlaceholder}
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
           />
         </label>
 
@@ -234,7 +238,7 @@ export default function RegisterPage() {
               htmlFor="register-password"
               className="block text-xs font-medium text-[#58655E]"
             >
-              كلمة المرور * (8 أحرف وأرقام)
+              {t.auth.passwordWithHint}
             </label>
             <div className="relative">
               <input
@@ -247,15 +251,15 @@ export default function RegisterPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 pl-10 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+                className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 pe-10 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={
-                  showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'
+                  showPassword ? t.auth.hidePassword : t.auth.showPassword
                 }
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-[#58655E] hover:text-[#123D32]"
+                className="absolute end-3 top-1/2 -translate-y-1/2 text-[#58655E] hover:text-[#123D32]"
               >
                 {showPassword ? (
                   <EyeOff className="size-4" />
@@ -267,7 +271,7 @@ export default function RegisterPage() {
           </div>
 
           <label className="space-y-1.5 text-xs font-medium text-[#58655E]">
-            <span>تأكيد كلمة المرور *</span>
+            <span>{t.auth.confirmPasswordLabel}</span>
             <input
               type={showPassword ? 'text' : 'password'}
               required
@@ -277,7 +281,7 @@ export default function RegisterPage() {
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+              className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
             />
           </label>
         </div>
@@ -307,7 +311,7 @@ export default function RegisterPage() {
           className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#123D32] px-6 py-3.5 text-sm font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60 transition-colors"
         >
           <UserPlus className="size-4 text-[#C6A052]" />
-          <span>{loading ? 'جاري إنشاء الحساب...' : 'إنشاء الحساب'}</span>
+          <span>{loading ? t.auth.creatingAccount : t.auth.createAccountBtn}</span>
         </button>
       </form>
     </AuthCardLayout>

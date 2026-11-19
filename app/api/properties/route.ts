@@ -1,4 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { getApiMessages } from '@/lib/api-messages'
+import { getApiRequestLocale } from '@/lib/i18n-server'
 import {
   listPublicProperties,
   listPublicPropertiesByIds,
@@ -14,6 +16,7 @@ function parseNum(val: string | null): number | null {
 }
 
 export async function GET(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
   try {
     const sp = request.nextUrl.searchParams
     const rawIds = sp.get('ids')
@@ -77,7 +80,7 @@ export async function GET(request: NextRequest) {
     }
     console.error('GET /api/properties failed:', error)
     return NextResponse.json(
-      { error: 'تعذر تحميل قائمة العقارات حالياً.' },
+      { error: msg.propertiesLoadFailed },
       { status: 500 },
     )
   }

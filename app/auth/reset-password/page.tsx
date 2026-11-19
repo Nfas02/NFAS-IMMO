@@ -4,9 +4,12 @@ import { useRouter } from 'next/navigation'
 import { useState, type FormEvent } from 'react'
 import { CheckCircle2, KeyRound } from 'lucide-react'
 import { AuthCardLayout } from '@/components/auth/AuthCardLayout'
+import { usePlatform } from '@/components/PlatformProvider'
+import { LOCALE_HEADER_NAME, localizePath } from '@/lib/i18n'
 
 export default function ResetPasswordPage() {
   const router = useRouter()
+  const { locale, t } = usePlatform()
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
@@ -19,7 +22,7 @@ export default function ResetPasswordPage() {
     setSuccess(null)
 
     if (password !== confirmPassword) {
-      setError('كلمتا المرور غير متطابقتين.')
+      setError(t.auth.passwordMismatch)
       return
     }
 
@@ -27,20 +30,23 @@ export default function ResetPasswordPage() {
     try {
       const res = await fetch('/api/auth/reset-password', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [LOCALE_HEADER_NAME]: locale,
+        },
         body: JSON.stringify({ password }),
       })
       const data = (await res.json()) as { message?: string; error?: string }
       if (!res.ok) {
-        setError(data.error || 'تعذر تحديث كلمة المرور.')
+        setError(data.error || t.auth.resetErrorDefault)
         return
       }
-      setSuccess(data.message || 'تم تحديث كلمة المرور بنجاح.')
+      setSuccess(data.message || t.auth.resetSuccessDefault)
       setTimeout(() => {
-        router.push('/auth/login')
+        router.push(localizePath('/auth/login', locale))
       }, 1500)
     } catch {
-      setError('حدث خطأ في الاتصال بالخادم. يرجى المحاولة لاحقاً.')
+      setError(t.common.connectionError)
     } finally {
       setLoading(false)
     }
@@ -48,17 +54,17 @@ export default function ResetPasswordPage() {
 
   return (
     <AuthCardLayout
-      title="تعيين كلمة مرور جديدة"
-      subtitle="اختر كلمة مرور قوية جديدة لحسابك في NFAS IMMO (8 أحرف على الأقل تتضمن أحرفاً وأرقاماً)."
+      title={t.auth.resetTitle}
+      subtitle={t.auth.resetSubtitle}
       footerLink={{
-        text: 'تحتاج رابطاً جديداً؟',
-        linkLabel: 'اطلب استعادة كلمة المرور',
+        text: t.auth.needNewLinkText,
+        linkLabel: t.auth.requestResetLink,
         href: '/auth/forgot-password',
       }}
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
-          <span>كلمة المرور الجديدة *</span>
+          <span>{t.auth.newPasswordLabel}</span>
           <input
             type="password"
             required
@@ -68,12 +74,12 @@ export default function ResetPasswordPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="••••••••"
-            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
           />
         </label>
 
         <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
-          <span>تأكيد كلمة المرور الجديدة *</span>
+          <span>{t.auth.confirmNewPasswordLabel}</span>
           <input
             type="password"
             required
@@ -83,7 +89,7 @@ export default function ResetPasswordPage() {
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             placeholder="••••••••"
-            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+            className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF]/60 px-4 py-3 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
           />
         </label>
 
@@ -112,7 +118,7 @@ export default function ResetPasswordPage() {
           className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#123D32] px-6 py-3.5 text-sm font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60 transition-colors"
         >
           <KeyRound className="size-4 text-[#C6A052]" />
-          <span>{loading ? 'جاري التحديث...' : 'حفظ كلمة المرور الجديدة'}</span>
+          <span>{loading ? t.auth.updatingPassword : t.auth.saveNewPasswordBtn}</span>
         </button>
       </form>
     </AuthCardLayout>

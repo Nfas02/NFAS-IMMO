@@ -2,14 +2,20 @@
 
 import Link from 'next/link'
 import { Mail, MapPin, MessageCircle, Phone } from 'lucide-react'
+import { localizePath } from '@/lib/i18n'
+import {
+  getLocalizedSiteSettings,
+  getLocalizedTaxonomyName,
+} from '@/lib/i18n-content'
 import { buildWhatsappUrl } from '@/lib/morocco'
 import { usePlatform } from './PlatformProvider'
 
 export function Footer() {
-  const { settings, catalog } = usePlatform()
+  const { locale, t, settings, catalog } = usePlatform()
+  const localizedSettings = getLocalizedSiteSettings(settings, locale)
   const whatsappHref = buildWhatsappUrl(
     settings.whatsapp || settings.phone,
-    'السلام عليكم، أرغب في الاستفسار حول خدمات NFAS IMMO العقارية.',
+    t.overlays.whatsappGreeting,
   )
   const footerPropertyTypes = catalog.propertyTypes.slice(0, 6)
 
@@ -18,60 +24,85 @@ export function Footer() {
       <div className="mx-auto max-w-7xl px-5 py-16 lg:px-10">
         <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-4">
-            <Link href="/" className="inline-flex items-center gap-3">
+            <Link
+              href={localizePath('/', locale)}
+              className="inline-flex items-center gap-3"
+            >
               <span className="flex size-10 items-center justify-center rounded-full border border-[#C6A052] text-lg font-bold text-[#C6A052]">
-                ن
+                {locale === 'ar' ? 'ن' : 'N'}
               </span>
               <span className="text-xl font-bold tracking-wide text-white">
-                {settings.agency_name || 'NFAS IMMO'}
+                {localizedSettings.agency_name || t.brandName}
               </span>
             </Link>
             <p className="text-sm leading-7 text-white/75">
-              منصة عقارية مغربية متخصصة في مواكبة المشترين، المكتريين، وملاك العقارات في بنسليمان والمناطق الساحلية المجاورة بوضوح ومصداقية.
+              {t.footer.defaultDescription}
             </p>
           </div>
 
           <div>
-            <h3 className="text-sm font-bold text-[#C6A052] mb-4">روابط سريعة</h3>
+            <h3 className="text-sm font-bold text-[#C6A052] mb-4">
+              {t.footer.linksHeading}
+            </h3>
             <ul className="space-y-2.5 text-sm text-white/80">
               <li>
-                <Link href="/#home" className="hover:text-[#C6A052] transition-colors">
-                  الرئيسية
+                <Link
+                  href={localizePath('/#home', locale)}
+                  className="hover:text-[#C6A052] transition-colors"
+                >
+                  {t.nav.home}
                 </Link>
               </li>
               <li>
-                <Link href="/properties" className="hover:text-[#C6A052] transition-colors">
-                  تصفح العقارات
+                <Link
+                  href={localizePath('/properties', locale)}
+                  className="hover:text-[#C6A052] transition-colors"
+                >
+                  {t.nav.properties}
                 </Link>
               </li>
               <li>
-                <Link href="/#about" className="hover:text-[#C6A052] transition-colors">
-                  من نحن
+                <Link
+                  href={localizePath('/#about', locale)}
+                  className="hover:text-[#C6A052] transition-colors"
+                >
+                  {t.nav.about}
                 </Link>
               </li>
               <li>
-                <Link href="/#sell" className="hover:text-[#C6A052] transition-colors">
-                  بع أو أكرِ عقارك
+                <Link
+                  href={localizePath('/#sell', locale)}
+                  className="hover:text-[#C6A052] transition-colors"
+                >
+                  {t.nav.sell}
                 </Link>
               </li>
               <li>
-                <Link href="/auth/login" className="hover:text-[#C6A052] transition-colors">
-                  بوابة الحسابات
+                <Link
+                  href={localizePath('/auth/login', locale)}
+                  className="hover:text-[#C6A052] transition-colors"
+                >
+                  {t.nav.accountPortal}
                 </Link>
               </li>
             </ul>
           </div>
 
           <div>
-            <h3 className="text-sm font-bold text-[#C6A052] mb-4">فئات العقارات</h3>
+            <h3 className="text-sm font-bold text-[#C6A052] mb-4">
+              {t.search.typeLabel}
+            </h3>
             <ul className="space-y-2.5 text-sm text-white/80">
               {footerPropertyTypes.map((type) => (
                 <li key={type.id}>
                   <Link
-                    href={`/properties?type=${encodeURIComponent(type.code)}`}
+                    href={localizePath(
+                      `/properties?type=${encodeURIComponent(type.code)}`,
+                      locale,
+                    )}
                     className="hover:text-[#C6A052] transition-colors"
                   >
-                    {type.name_ar}
+                    {getLocalizedTaxonomyName(type, 'property_types', locale)}
                   </Link>
                 </li>
               ))}
@@ -79,7 +110,9 @@ export function Footer() {
           </div>
 
           <div>
-            <h3 className="text-sm font-bold text-[#C6A052] mb-4">معلومات التواصل</h3>
+            <h3 className="text-sm font-bold text-[#C6A052] mb-4">
+              {t.footer.contactHeading}
+            </h3>
             <ul className="space-y-3 text-sm text-white/80">
               {settings.phone && (
                 <li>
@@ -96,11 +129,15 @@ export function Footer() {
                 <a
                   href={whatsappHref}
                   target={whatsappHref.startsWith('http') ? '_blank' : undefined}
-                  rel={whatsappHref.startsWith('http') ? 'noopener noreferrer' : undefined}
+                  rel={
+                    whatsappHref.startsWith('http')
+                      ? 'noopener noreferrer'
+                      : undefined
+                  }
                   className="inline-flex items-center gap-2 hover:text-[#C6A052] transition-colors"
                 >
                   <MessageCircle className="size-4 text-[#C6A052] shrink-0" />
-                  <span>التواصل المباشر عبر واتساب</span>
+                  <span>{t.contact.whatsappDirect}</span>
                 </a>
               </li>
               {settings.email && (
@@ -114,10 +151,10 @@ export function Footer() {
                   </a>
                 </li>
               )}
-              {settings.address && (
+              {localizedSettings.address && (
                 <li className="flex items-start gap-2">
                   <MapPin className="size-4 text-[#C6A052] shrink-0 mt-1" />
-                  <span>{settings.address}</span>
+                  <span>{localizedSettings.address}</span>
                 </li>
               )}
             </ul>
@@ -126,17 +163,28 @@ export function Footer() {
 
         <div className="mt-12 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-white/60">
           <p>
-            © {new Date().getFullYear()} {settings.agency_name || 'NFAS IMMO'}. جميع الحقوق محفوظة.
+            © {new Date().getFullYear()}{' '}
+            {localizedSettings.agency_name || t.brandName}.{' '}
+            {t.footer.copyrightPrefix}.
           </p>
           <div className="flex items-center gap-6">
-            <Link href="/privacy" className="hover:text-[#C6A052] transition-colors">
-              سياسة الخصوصية
+            <Link
+              href={localizePath('/privacy', locale)}
+              className="hover:text-[#C6A052] transition-colors"
+            >
+              {t.footer.privacy}
             </Link>
-            <Link href="/terms" className="hover:text-[#C6A052] transition-colors">
-              الشروط والأحكام
+            <Link
+              href={localizePath('/terms', locale)}
+              className="hover:text-[#C6A052] transition-colors"
+            >
+              {t.footer.terms}
             </Link>
-            <Link href="/admin" className="hover:text-[#C6A052] transition-colors">
-              بوابة الإدارة
+            <Link
+              href={localizePath('/admin', locale)}
+              className="hover:text-[#C6A052] transition-colors"
+            >
+              {t.footer.adminPanel}
             </Link>
           </div>
         </div>

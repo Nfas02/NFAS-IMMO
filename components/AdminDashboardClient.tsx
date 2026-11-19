@@ -5,31 +5,6 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  isAllowedMapUrl,
-  parseCoordinatePairInput,
-  parseLocationLinkOrCoords,
-} from '@/lib/geo'
-import {
-  getFilteredCities,
-  getFilteredNeighborhoods,
-  getFilteredProvinces,
-  getLocationsByType,
-  resolveLocationAncestry,
-} from '@/lib/catalog-defaults'
-
-const DynamicAdminLocationPicker = dynamic(
-  () =>
-    import('./AdminLocationPicker').then((mod) => mod.AdminLocationPicker),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="h-60 w-full animate-pulse rounded-xl border border-[#E2DDD0] bg-[#ECE8DD] flex items-center justify-center text-xs text-[#58655E]">
-        جاري تحميل خريطة تحديد الموقع...
-      </div>
-    ),
-  },
-)
-import {
   ArrowDown,
   ArrowUp,
   Building2,
@@ -54,9 +29,32 @@ import {
   Tags,
   Trash2,
   Upload,
-  Users,
   X,
 } from 'lucide-react'
+import {
+  getCityCoordinates,
+  getFilteredCities,
+  getFilteredNeighborhoods,
+  getFilteredProvinces,
+  getLocationsByType,
+  resolveLocationAncestry,
+} from '@/lib/catalog-defaults'
+import {
+  isAllowedMapUrl,
+  parseCoordinatePairInput,
+  parseLocationLinkOrCoords,
+} from '@/lib/geo'
+import {
+  LOCALE_SWITCHER_LABELS,
+  SUPPORTED_LOCALES,
+  localizePath,
+} from '@/lib/i18n'
+import {
+  getLocalizedLocationName,
+  getLocalizedProperty,
+  getLocalizedTaxonomyName,
+  resolveTransactionBadgeLabel,
+} from '@/lib/i18n-content'
 import { buildWhatsappUrl, formatMadPrice } from '@/lib/morocco'
 import type {
   AdminDashboardStats,
@@ -65,13 +63,34 @@ import type {
   LocationVisibility,
   Property,
   PropertyStatus,
+  PropertyTranslations,
   SiteSettings,
+  SiteSettingsTranslations,
   StorageBackendMode,
+  SuggestedLocation,
   TransactionType,
 } from '@/lib/types'
 import { usePlatform } from './PlatformProvider'
 import { AdminLocationsManager } from './admin/AdminLocationsManager'
 import { AdminTaxonomyManager } from './admin/AdminTaxonomyManager'
+
+function AdminPickerLoading() {
+  const { t } = usePlatform()
+  return (
+    <div className="h-60 w-full animate-pulse rounded-xl border border-[#E2DDD0] bg-[#ECE8DD] flex items-center justify-center text-xs text-[#58655E]">
+      {t.map.loadingText}
+    </div>
+  )
+}
+
+const DynamicAdminLocationPicker = dynamic(
+  () =>
+    import('./AdminLocationPicker').then((mod) => mod.AdminLocationPicker),
+  {
+    ssr: false,
+    loading: () => <AdminPickerLoading />,
+  },
+)
 
 type AdminTab =
   | 'properties'
@@ -84,6 +103,16 @@ interface PropertyFormState {
   id?: string
   title: string
   description: string
+  title_fr: string
+  description_fr: string
+  address_fr: string
+  featuresText_fr: string
+  amenitiesText_fr: string
+  title_en: string
+  description_en: string
+  address_en: string
+  featuresText_en: string
+  amenitiesText_en: string
   property_type: string
   property_type_code: string
   property_usage_code: string
@@ -117,6 +146,16 @@ interface PropertyFormState {
 const EMPTY_FORM: PropertyFormState = {
   title: '',
   description: '',
+  title_fr: '',
+  description_fr: '',
+  address_fr: '',
+  featuresText_fr: '',
+  amenitiesText_fr: '',
+  title_en: '',
+  description_en: '',
+  address_en: '',
+  featuresText_en: '',
+  amenitiesText_en: '',
   property_type: 'فيلا',
   property_type_code: 'villa',
   property_usage_code: 'residential',
@@ -145,35 +184,19 @@ const EMPTY_FORM: PropertyFormState = {
   is_demo: false,
 }
 
-const STATUS_AR: Record<PropertyStatus, string> = {
-  draft: 'مسودة',
-  pending_review: 'في انتظار المراجعة',
-  under_review: 'قيد الفحص',
-  changes_requested: 'مطلوب تعديلات',
-  published: 'منشور',
-  rejected: 'مرفوض',
-  sold: 'تم البيع',
-  rented: 'تم الكراء',
-  unavailable: 'غير متاح',
-  expired: 'منتهي الصلاحية',
-  archived: 'مؤرشف',
-}
-
-const INQUIRY_STATUS_AR: Record<InquiryStatus, string> = {
-  new: 'جديد',
-  contacted: 'تم التواصل',
-  in_progress: 'قيد المتابعة',
-  completed: 'مكتمل',
-  archived: 'مؤرشف',
-}
-
-const INQUIRY_TYPE_AR: Record<string, string> = {
-  general: 'استفسار عام',
-  buy: 'شراء عقار',
-  rent: 'كراء عقار',
-  sell: 'بيع عقار',
-  lease_out: 'عرض للكراء',
-}
+const PROPERTY_STATUS_KEYS: PropertyStatus[] = [
+  'draft',
+  'pending_review',
+  'under_review',
+  'changes_requested',
+  'published',
+  'rejected',
+  'sold',
+  'rented',
+  'unavailable',
+  'expired',
+  'archived',
+]
 
 export interface AdminInitialProps {
   initialAuth?: {
@@ -195,7 +218,7 @@ export function AdminDashboardClient({
   initialAuth,
   initialData,
 }: AdminInitialProps = {}) {
-  const { catalog, refreshCatalog } = usePlatform()
+  const { locale, dir, t, setLocale, catalog, refreshCatalog } = usePlatform()
   const [checkingAuth, setCheckingAuth] = useState(!initialAuth)
   const [authenticated, setAuthenticated] = useState(
     initialAuth?.authenticated ?? false,
@@ -288,9 +311,9 @@ export function AdminDashboardClient({
         setSettings(sData.settings)
       }
     } catch {
-      setFeedback({ type: 'error', text: 'تعذر تحميل بيانات لوحة التحكم.' })
+      setFeedback({ type: 'error', text: t.admin.messages.loadError })
     }
-  }, [])
+  }, [t.admin.messages.loadError])
 
   const checkSession = useCallback(async () => {
     try {
@@ -311,11 +334,11 @@ export function AdminDashboardClient({
         await loadDashboardData()
       }
     } catch {
-      setFeedback({ type: 'error', text: 'تعذر التحقق من جلسة المسؤول.' })
+      setFeedback({ type: 'error', text: t.admin.messages.connectError })
     } finally {
       setCheckingAuth(false)
     }
-  }, [loadDashboardData])
+  }, [loadDashboardData, t.admin.messages.connectError])
 
   useEffect(() => {
     if (initialAuth) return
@@ -358,21 +381,24 @@ export function AdminDashboardClient({
     try {
       const res = await fetch('/api/admin/auth', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nfas-locale': locale,
+        },
         body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       })
       const data = (await res.json()) as { error?: string; authenticated?: boolean }
       if (!res.ok) {
         setFeedback({
           type: 'error',
-          text: data.error || 'تعذر تسجيل الدخول.',
+          text: data.error || t.admin.messages.loginError,
         })
       } else {
         setLoginPassword('')
         await checkSession()
       }
     } catch {
-      setFeedback({ type: 'error', text: 'حدث خطأ أثناء الاتصال بالخادم.' })
+      setFeedback({ type: 'error', text: t.common.connectionError })
     } finally {
       setLoginLoading(false)
     }
@@ -421,10 +447,33 @@ export function AdminDashboardClient({
     () =>
       getFilteredNeighborhoods(catalog.locations, {
         cityId: form.city_id || null,
-        cityNameAr: form.city || null,
+        cityNameAr: form.city_id ? null : form.city || null,
       }),
     [catalog.locations, form.city_id, form.city],
   )
+
+  const selectedCityCenter = useMemo(
+    () =>
+      getCityCoordinates(catalog.locations, {
+        cityId: form.city_id || null,
+        cityName: form.city || null,
+      }),
+    [catalog.locations, form.city_id, form.city],
+  )
+
+  const pickerDisplayCity = useMemo(() => {
+    const matched =
+      (form.city_id
+        ? catalog.locations.find((l) => l.id === form.city_id)
+        : null) ||
+      formCities.find(
+        (c) =>
+          c.name_ar === form.city ||
+          c.name_fr.toLowerCase() === form.city.toLowerCase() ||
+          (c.name_en || '').toLowerCase() === form.city.toLowerCase(),
+      )
+    return matched ? getLocalizedLocationName(matched, locale) : form.city
+  }, [catalog.locations, formCities, form.city_id, form.city, locale])
 
   function resolvePropertyTypeOption(labelOrCode: string | null | undefined) {
     const clean = (labelOrCode || '').trim()
@@ -434,24 +483,34 @@ export function AdminDashboardClient({
         (pt) =>
           pt.code === clean ||
           pt.name_ar === clean ||
+          pt.name_fr.toLowerCase() === clean.toLowerCase() ||
+          (pt.name_en || '').toLowerCase() === clean.toLowerCase() ||
           pt.legacy_labels.includes(clean),
       ) || null
     )
   }
 
   function resolveCityHierarchy(cityName: string, existingCityId?: string | null) {
+    const clean = cityName.trim().toLowerCase()
     const matchedCity =
       (existingCityId
-        ? catalog.locations.find((l) => l.id === existingCityId)
+        ? catalog.locations.find(
+            (l) => l.id === existingCityId && l.location_type === 'city_commune',
+          )
         : null) ||
       catalog.locations.find(
-        (l) => l.location_type === 'city_commune' && l.name_ar === cityName,
+        (l) =>
+          l.location_type === 'city_commune' &&
+          (l.name_ar === cityName.trim() ||
+            l.name_fr.toLowerCase() === clean ||
+            (l.name_en || '').toLowerCase() === clean),
       )
     if (!matchedCity) {
       return {
         region_id: '',
         province_id: '',
         city_id: '',
+        cityNameAr: cityName,
       }
     }
     const ancestry = resolveLocationAncestry(catalog.locations, matchedCity.id)
@@ -459,6 +518,7 @@ export function AdminDashboardClient({
       region_id: ancestry.region_id || '',
       province_id: ancestry.province_id || '',
       city_id: matchedCity.id,
+      cityNameAr: matchedCity.name_ar,
     }
   }
 
@@ -467,14 +527,16 @@ export function AdminDashboardClient({
     const defaultCity = getLocationsByType(catalog.locations, 'city_commune')[0]
     const hierarchy = defaultCity
       ? resolveCityHierarchy(defaultCity.name_ar, defaultCity.id)
-      : { region_id: '', province_id: '', city_id: '' }
+      : { region_id: '', province_id: '', city_id: '', cityNameAr: EMPTY_FORM.city }
 
     setForm({
       ...EMPTY_FORM,
       property_type: defaultType?.name_ar || EMPTY_FORM.property_type,
       property_type_code: defaultType?.code || EMPTY_FORM.property_type_code,
-      city: defaultCity?.name_ar || EMPTY_FORM.city,
-      ...hierarchy,
+      city: defaultCity?.name_ar || hierarchy.cityNameAr,
+      region_id: hierarchy.region_id,
+      province_id: hierarchy.province_id,
+      city_id: hierarchy.city_id,
     })
     setFormError(null)
     resetLocationResolverState()
@@ -495,13 +557,18 @@ export function AdminDashboardClient({
     const matchedNh = inq.neighborhood
       ? getFilteredNeighborhoods(catalog.locations, {
           cityId: hierarchy.city_id || null,
-          cityNameAr: cityLabel,
-        }).find((n) => n.name_ar === inq.neighborhood)
+          cityNameAr: hierarchy.cityNameAr,
+        }).find(
+          (n) =>
+            n.name_ar === inq.neighborhood ||
+            n.name_fr.toLowerCase() === inq.neighborhood?.toLowerCase() ||
+            (n.name_en || '').toLowerCase() === inq.neighborhood?.toLowerCase(),
+        )
       : null
 
     const fallbackTitle = `${inq.property_type || 'عقار'} ${
       txType === 'rent' ? 'للكراء' : 'للبيع'
-    } في ${cityLabel}${inq.neighborhood ? ` - ${inq.neighborhood}` : ''}`
+    } في ${hierarchy.cityNameAr}${inq.neighborhood ? ` - ${inq.neighborhood}` : ''}`
 
     const roomsMatch = inq.message.match(/الغرف:\s*(\d+)/)
     const bathsMatch = inq.message.match(/الحمامات:\s*(\d+)/)
@@ -511,6 +578,7 @@ export function AdminDashboardClient({
       .trim()
 
     setForm({
+      ...EMPTY_FORM,
       title: inq.property_title || fallbackTitle,
       description: cleanDescription || inq.message,
       property_type: matchedType?.name_ar || inq.property_type || 'فيلا',
@@ -523,22 +591,17 @@ export function AdminDashboardClient({
       province_id: hierarchy.province_id,
       city_id: hierarchy.city_id,
       neighborhood_id: matchedNh?.id || '',
-      city: cityLabel,
-      neighborhood: inq.neighborhood || '',
-      address: inq.neighborhood ? `${inq.neighborhood}، ${cityLabel}` : cityLabel,
+      city: hierarchy.cityNameAr,
+      neighborhood: matchedNh?.name_ar || inq.neighborhood || '',
+      address: inq.neighborhood
+        ? `${matchedNh?.name_ar || inq.neighborhood}، ${hierarchy.cityNameAr}`
+        : hierarchy.cityNameAr,
       location_visibility: 'exact',
       surface_area: inq.surface_area ? String(inq.surface_area) : '',
       bedrooms: roomsMatch ? roomsMatch[1] : '0',
       bathrooms: bathsMatch ? bathsMatch[1] : '0',
-      featuresText: '',
-      amenitiesText: '',
       images: Array.isArray(inq.images) ? [...inq.images] : [],
-      latitude: '',
-      longitude: '',
       status: 'pending_review',
-      featured: false,
-      verified: false,
-      is_demo: false,
       sourceInquiryId: inq.id,
       sourceInquiryOwner: `${inq.customer_name} (${inq.phone})`,
     })
@@ -560,13 +623,31 @@ export function AdminDashboardClient({
         ? getFilteredNeighborhoods(catalog.locations, {
             cityId: hierarchy.city_id || null,
             cityNameAr: p.city,
-          }).find((n) => n.name_ar === p.neighborhood)
+          }).find(
+            (n) =>
+              n.name_ar === p.neighborhood ||
+              n.name_fr.toLowerCase() === p.neighborhood.toLowerCase() ||
+              (n.name_en || '').toLowerCase() === p.neighborhood.toLowerCase(),
+          )
         : null)
+
+    const frTx = p.translations?.fr
+    const enTx = p.translations?.en
 
     setForm({
       id: p.id,
       title: p.title,
       description: p.description,
+      title_fr: frTx?.title || '',
+      description_fr: frTx?.description || '',
+      address_fr: frTx?.address || '',
+      featuresText_fr: (frTx?.features || []).join(', '),
+      amenitiesText_fr: (frTx?.amenities || []).join(', '),
+      title_en: enTx?.title || '',
+      description_en: enTx?.description || '',
+      address_en: enTx?.address || '',
+      featuresText_en: (enTx?.features || []).join(', '),
+      amenitiesText_en: (enTx?.amenities || []).join(', '),
       property_type: p.property_type,
       property_type_code: p.property_type_code || matchedType?.code || '',
       property_usage_code: p.property_usage_code || 'residential',
@@ -579,8 +660,8 @@ export function AdminDashboardClient({
       province_id: p.province_id || hierarchy.province_id,
       city_id: p.city_id || hierarchy.city_id,
       neighborhood_id: p.neighborhood_id || matchedNh?.id || '',
-      city: p.city,
-      neighborhood: p.neighborhood,
+      city: hierarchy.cityNameAr || p.city,
+      neighborhood: matchedNh?.name_ar || p.neighborhood,
       address: p.address,
       location_visibility: p.location_visibility || 'exact',
       surface_area: String(p.surface_area),
@@ -603,19 +684,23 @@ export function AdminDashboardClient({
     if (!files || files.length === 0) return
     const list = Array.from(files)
     setUploadingImage(true)
-    setUploadProgressText(`جاري رفع 1 من ${list.length}...`)
+    setUploadProgressText(`1 / ${list.length}`)
     setFeedback(null)
 
     const uploadedUrls: string[] = []
     try {
       for (let i = 0; i < list.length; i++) {
-        setUploadProgressText(`جاري رفع ${i + 1} من ${list.length}...`)
+        setUploadProgressText(`${i + 1} / ${list.length}`)
         const fd = new FormData()
         fd.append('file', list[i])
-        const res = await fetch('/api/upload', { method: 'POST', body: fd })
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          headers: { 'x-nfas-locale': locale },
+          body: fd,
+        })
         const data = (await res.json()) as { url?: string; error?: string }
         if (!res.ok || !data.url) {
-          throw new Error(data.error || 'فشل رفع إحدى الصور.')
+          throw new Error(data.error || t.admin.messages.uploadError)
         }
         uploadedUrls.push(data.url)
       }
@@ -623,7 +708,7 @@ export function AdminDashboardClient({
     } catch (err: unknown) {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'تعذر رفع الصور.',
+        text: err instanceof Error ? err.message : t.admin.messages.uploadError,
       })
     } finally {
       setUploadingImage(false)
@@ -658,7 +743,7 @@ export function AdminDashboardClient({
       if (allowRemoteResolve) {
         setLocationLinkStatus({
           type: 'error',
-          text: 'يرجى لصق رابط خرائط جوجل أو الإحداثيات أولاً.',
+          text: t.admin.messages.resolveError,
         })
       } else {
         setLocationLinkStatus(null)
@@ -667,7 +752,7 @@ export function AdminDashboardClient({
     }
 
     const direct = parseLocationLinkOrCoords(trimmed)
-    if (direct) {
+    if (direct && !allowRemoteResolve) {
       setForm((prev) => ({
         ...prev,
         latitude: String(direct.latitude),
@@ -675,7 +760,7 @@ export function AdminDashboardClient({
       }))
       setLocationLinkStatus({
         type: 'success',
-        text: `تم استخراج الإحداثيات (${direct.latitude}, ${direct.longitude}) وتحديث الخريطة بنجاح.`,
+        text: `${t.admin.messages.coordsUpdated} (${direct.latitude}, ${direct.longitude})`,
       })
       return
     }
@@ -684,10 +769,10 @@ export function AdminDashboardClient({
       return
     }
 
-    if (!isAllowedMapUrl(trimmed)) {
+    if (!direct && !isAllowedMapUrl(trimmed)) {
       setLocationLinkStatus({
         type: 'error',
-        text: 'الرابط المدخل غير مدعوم. يرجى لصق رابط خرائط جوجل صالح (مثل maps.app.goo.gl أو google.com/maps) أو الإحداثيات مثل: 33.7798961, -7.1591167',
+        text: t.admin.messages.resolveError,
       })
       return
     }
@@ -709,13 +794,17 @@ export function AdminDashboardClient({
     try {
       const res = await fetch('/api/maps/resolve-location', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nfas-locale': locale,
+        },
         body: JSON.stringify({ url: trimmed }),
         signal: controller.signal,
       })
       const data = (await res.json()) as {
         latitude?: number
         longitude?: number
+        suggestedLocation?: SuggestedLocation | null
         error?: string
       }
       if (
@@ -723,20 +812,57 @@ export function AdminDashboardClient({
         typeof data.latitude !== 'number' ||
         typeof data.longitude !== 'number'
       ) {
+        if (direct) {
+          setForm((prev) => ({
+            ...prev,
+            latitude: String(direct.latitude),
+            longitude: String(direct.longitude),
+          }))
+          setLocationLinkStatus({
+            type: 'success',
+            text: `${t.admin.messages.coordsUpdated} (${direct.latitude}, ${direct.longitude})`,
+          })
+          return
+        }
         setLocationLinkStatus({
           type: 'error',
-          text: data.error || 'تعذر استخراج الإحداثيات من هذا الرابط.',
+          text: data.error || t.admin.messages.resolveError,
         })
         return
       }
-      setForm((prev) => ({
-        ...prev,
-        latitude: String(data.latitude),
-        longitude: String(data.longitude),
-      }))
+      const sl = data.suggestedLocation
+      setForm((prev) => {
+        const nextCityId = sl?.city_id || prev.city_id
+        const cityChanged = Boolean(sl?.city_id && sl.city_id !== prev.city_id)
+        return {
+          ...prev,
+          latitude: String(data.latitude),
+          longitude: String(data.longitude),
+          ...(sl
+            ? {
+                region_id: sl.region_id || prev.region_id,
+                province_id: sl.province_id || prev.province_id,
+                city_id: nextCityId,
+                city: sl.city || prev.city,
+                neighborhood_id: sl.neighborhood_id
+                  ? sl.neighborhood_id
+                  : cityChanged
+                    ? ''
+                    : prev.neighborhood_id,
+                neighborhood: sl.neighborhood
+                  ? sl.neighborhood
+                  : cityChanged
+                    ? ''
+                    : prev.neighborhood,
+              }
+            : {}),
+        }
+      })
       setLocationLinkStatus({
         type: 'success',
-        text: `تم فك الرابط وتحديد الإحداثيات (${data.latitude}, ${data.longitude}) على الخريطة بنجاح.`,
+        text: `${
+          sl ? t.admin.messages.coordsWithSuggested : t.admin.messages.coordsUpdated
+        } (${data.latitude}, ${data.longitude})`,
       })
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'AbortError') {
@@ -744,7 +870,7 @@ export function AdminDashboardClient({
       }
       setLocationLinkStatus({
         type: 'error',
-        text: 'حدث خطأ أثناء قراءة رابط الموقع. يمكنك النقر مباشرة على الخريطة أو المحاولة مجدداً.',
+        text: t.admin.messages.resolveError,
       })
     } finally {
       if (inFlightLocationUrlRef.current === trimmed) {
@@ -759,7 +885,12 @@ export function AdminDashboardClient({
     setFormError(null)
     setFeedback(null)
 
-    const coordCheck = parseCoordinatePairInput(form.latitude, form.longitude)
+    if (!form.city.trim() && !form.city_id) {
+      setFormError(t.admin.messages.noCityMatchWarning)
+      return
+    }
+
+    const coordCheck = parseCoordinatePairInput(form.latitude, form.longitude, locale)
     if (coordCheck.error) {
       setFormError(coordCheck.error)
       return
@@ -779,6 +910,47 @@ export function AdminDashboardClient({
       form.province_id ||
       form.region_id ||
       null
+
+    const translationsPayload: PropertyTranslations = {}
+    const frFeatures = splitTags(form.featuresText_fr)
+    const frAmenities = splitTags(form.amenitiesText_fr)
+    if (
+      form.title_fr.trim() ||
+      form.description_fr.trim() ||
+      form.address_fr.trim() ||
+      frFeatures.length > 0 ||
+      frAmenities.length > 0
+    ) {
+      translationsPayload.fr = {
+        ...(form.title_fr.trim() ? { title: form.title_fr.trim() } : {}),
+        ...(form.description_fr.trim()
+          ? { description: form.description_fr.trim() }
+          : {}),
+        ...(form.address_fr.trim() ? { address: form.address_fr.trim() } : {}),
+        ...(frFeatures.length > 0 ? { features: frFeatures } : {}),
+        ...(frAmenities.length > 0 ? { amenities: frAmenities } : {}),
+      }
+    }
+
+    const enFeatures = splitTags(form.featuresText_en)
+    const enAmenities = splitTags(form.amenitiesText_en)
+    if (
+      form.title_en.trim() ||
+      form.description_en.trim() ||
+      form.address_en.trim() ||
+      enFeatures.length > 0 ||
+      enAmenities.length > 0
+    ) {
+      translationsPayload.en = {
+        ...(form.title_en.trim() ? { title: form.title_en.trim() } : {}),
+        ...(form.description_en.trim()
+          ? { description: form.description_en.trim() }
+          : {}),
+        ...(form.address_en.trim() ? { address: form.address_en.trim() } : {}),
+        ...(enFeatures.length > 0 ? { features: enFeatures } : {}),
+        ...(enAmenities.length > 0 ? { amenities: enAmenities } : {}),
+      }
+    }
 
     const payload = {
       title: form.title,
@@ -803,6 +975,7 @@ export function AdminDashboardClient({
       bathrooms: Number(form.bathrooms || 0),
       features: splitTags(form.featuresText),
       amenities: splitTags(form.amenitiesText),
+      translations: translationsPayload,
       images: form.images,
       latitude: coordCheck.latitude,
       longitude: coordCheck.longitude,
@@ -819,15 +992,18 @@ export function AdminDashboardClient({
       const method = form.id ? 'PATCH' : 'POST'
       const res = await fetch(endpoint, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nfas-locale': locale,
+        },
         body: JSON.stringify(payload),
       })
       const data = (await res.json()) as { error?: string; message?: string }
       if (!res.ok) {
-        setFormError(data.error || 'تعذر حفظ بيانات العقار.')
+        setFormError(data.error || t.admin.messages.propertySaveError)
         setFeedback({
           type: 'error',
-          text: data.error || 'تعذر حفظ بيانات العقار.',
+          text: data.error || t.admin.messages.propertySaveError,
         })
       } else {
         if (!form.id && form.sourceInquiryId) {
@@ -835,7 +1011,10 @@ export function AdminDashboardClient({
             form.status === 'published' ? 'completed' : 'in_progress'
           await fetch('/api/admin/inquiries', {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-nfas-locale': locale,
+            },
             body: JSON.stringify({
               id: form.sourceInquiryId,
               status: nextInqStatus,
@@ -845,16 +1024,14 @@ export function AdminDashboardClient({
         setFormOpen(false)
         setFeedback({
           type: 'success',
-          text: form.sourceInquiryId
-            ? 'تم تحويل طلب المالك إلى إعلان عقاري وتحديث حالة الطلب بنجاح.'
-            : data.message || 'تم حفظ العقار بنجاح.',
+          text: data.message || t.admin.messages.propertySaved,
           jumpToTab: form.sourceInquiryId ? 'properties' : undefined,
         })
         await loadDashboardData()
       }
     } catch {
-      setFormError('تعذر الاتصال بالخادم.')
-      setFeedback({ type: 'error', text: 'تعذر الاتصال بالخادم.' })
+      setFormError(t.common.connectionError)
+      setFeedback({ type: 'error', text: t.common.connectionError })
     } finally {
       setSavingProperty(false)
     }
@@ -871,7 +1048,10 @@ export function AdminDashboardClient({
 
     const res = await fetch(`/api/admin/properties/${property.id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-nfas-locale': locale,
+      },
       body: JSON.stringify(body),
     })
     if (res.ok) {
@@ -885,16 +1065,17 @@ export function AdminDashboardClient({
     try {
       const res = await fetch(`/api/admin/properties/${deleteCandidate.id}`, {
         method: 'DELETE',
+        headers: { 'x-nfas-locale': locale },
       })
       if (res.ok) {
-        setFeedback({ type: 'success', text: 'تم حذف العقار بنجاح.' })
+        setFeedback({ type: 'success', text: t.admin.messages.propertyDeleted })
         setDeleteCandidate(null)
         await loadDashboardData()
       } else {
-        setFeedback({ type: 'error', text: 'تعذر حذف العقار.' })
+        setFeedback({ type: 'error', text: t.admin.messages.propertySaveError })
       }
     } catch {
-      setFeedback({ type: 'error', text: 'تعذر الاتصال بالخادم.' })
+      setFeedback({ type: 'error', text: t.common.connectionError })
     } finally {
       setDeletingProperty(false)
     }
@@ -903,7 +1084,10 @@ export function AdminDashboardClient({
   async function handleInquiryStatus(id: string, status: InquiryStatus) {
     const res = await fetch('/api/admin/inquiries', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-nfas-locale': locale,
+      },
       body: JSON.stringify({ id, status }),
     })
     if (res.ok) {
@@ -917,17 +1101,20 @@ export function AdminDashboardClient({
     try {
       const res = await fetch(
         `/api/admin/inquiries?id=${encodeURIComponent(deleteInquiryCandidate.id)}`,
-        { method: 'DELETE' },
+        {
+          method: 'DELETE',
+          headers: { 'x-nfas-locale': locale },
+        },
       )
       if (res.ok) {
-        setFeedback({ type: 'success', text: 'تم حذف الطلب بنجاح.' })
+        setFeedback({ type: 'success', text: t.admin.messages.inquiryUpdated })
         setDeleteInquiryCandidate(null)
         await loadDashboardData()
       } else {
-        setFeedback({ type: 'error', text: 'تعذر حذف الطلب.' })
+        setFeedback({ type: 'error', text: t.admin.messages.connectError })
       }
     } catch {
-      setFeedback({ type: 'error', text: 'تعذر الاتصال بالخادم.' })
+      setFeedback({ type: 'error', text: t.common.connectionError })
     } finally {
       setDeletingInquiry(false)
     }
@@ -942,19 +1129,22 @@ export function AdminDashboardClient({
     try {
       const res = await fetch('/api/admin/settings', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nfas-locale': locale,
+        },
         body: JSON.stringify(settings),
       })
       const data = (await res.json()) as { error?: string; message?: string }
       if (!res.ok) {
         setFeedback({
           type: 'error',
-          text: data.error || 'تعذر حفظ الإعدادات.',
+          text: data.error || t.admin.messages.settingsError,
         })
       } else {
         setFeedback({
           type: 'success',
-          text: data.message || 'تم تحديث الإعدادات بنجاح.',
+          text: data.message || t.admin.messages.settingsSaved,
         })
       }
     } finally {
@@ -962,13 +1152,39 @@ export function AdminDashboardClient({
     }
   }
 
+  function updateSettingsTranslation(
+    lang: 'fr' | 'en',
+    field:
+      | 'agency_name'
+      | 'address'
+      | 'hero_title'
+      | 'hero_subtitle'
+      | 'seo_title'
+      | 'seo_description',
+    value: string,
+  ) {
+    if (!settings) return
+    const currentTx: SiteSettingsTranslations = settings.translations || {}
+    const entry = currentTx[lang] || {}
+    setSettings({
+      ...settings,
+      translations: {
+        ...currentTx,
+        [lang]: {
+          ...entry,
+          [field]: value,
+        },
+      },
+    })
+  }
+
   if (checkingAuth) {
     return (
       <main
-        dir="rtl"
+        dir={dir}
         className="min-h-screen flex items-center justify-center bg-[#0C2D26] text-white"
       >
-        <p className="text-sm font-medium">جاري التحقق من الصلاحيات...</p>
+        <p className="text-sm font-medium">{t.admin.checkingLogin}</p>
       </main>
     )
   }
@@ -976,46 +1192,56 @@ export function AdminDashboardClient({
   if (!authenticated) {
     return (
       <main
-        dir="rtl"
+        dir={dir}
         className="min-h-screen flex items-center justify-center bg-[#0C2D26] p-6"
       >
         <section className="w-full max-w-md rounded-2xl bg-white border border-[#E2DDD0] p-8 space-y-6">
+          <div className="flex justify-center">
+            <div
+              role="group"
+              aria-label={t.nav.languageLabel}
+              className="inline-flex items-center rounded-lg border border-[#E2DDD0] bg-[#F7F5EF] p-0.5 text-[11px] font-semibold"
+            >
+              {SUPPORTED_LOCALES.map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => setLocale(loc)}
+                  aria-pressed={locale === loc}
+                  className={`rounded-md px-2.5 py-1 transition-colors ${
+                    locale === loc
+                      ? 'bg-[#123D32] text-white font-bold'
+                      : 'text-[#58655E] hover:text-[#123D32]'
+                  }`}
+                >
+                  {LOCALE_SWITCHER_LABELS[loc]}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="text-center space-y-2">
             <span className="mx-auto flex size-14 items-center justify-center rounded-full border-2 border-[#C6A052] text-2xl font-bold text-[#123D32]">
-              ن
+              {locale === 'ar' ? 'ن' : 'N'}
             </span>
             <h1 className="text-2xl font-bold text-[#123D32]">
-              بوابة إدارة NFAS IMMO
+              {t.admin.loginHeading}
             </h1>
             <p className="text-xs text-[#58655E]">
-              دخول محمي لإدارة العقارات والطلبات وإعدادات المنصة
+              {t.admin.loginSubheading}
             </p>
           </div>
 
           {!authConfigured && (
             <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs leading-6 text-amber-900 space-y-1">
-              <p className="font-bold">تنبيه التهيئة الأمنية</p>
-              <p>
-                لم يتم ربط متغيرات المصادقة في الخادم بعد. أضف إعدادات Supabase (
-                <span dir="ltr" className="font-mono">
-                  NEXT_PUBLIC_SUPABASE_URL
-                </span>
-                ) أو{' '}
-                <span dir="ltr" className="font-mono">
-                  ADMIN_EMAIL
-                </span>{' '}
-                و{' '}
-                <span dir="ltr" className="font-mono">
-                  ADMIN_PASSWORD
-                </span>{' '}
-                في ملف البيئة على الخادم لتفعيل الدخول.
-              </p>
+              <p className="font-bold">{t.auth.demoTitle}</p>
+              <p>{t.admin.authUnconfiguredNote}</p>
             </div>
           )}
 
           <form onSubmit={(e) => void handleLogin(e)} className="space-y-4">
             <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
-              <span>البريد الإلكتروني للمسؤول</span>
+              <span>{t.admin.adminEmailLabel}</span>
               <input
                 type="email"
                 required
@@ -1024,12 +1250,12 @@ export function AdminDashboardClient({
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
                 placeholder="admin@nfas-immo.ma"
-                className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-3 text-sm text-right text-[#202923] outline-none focus:border-[#123D32]"
+                className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-3 text-sm text-start text-[#202923] outline-none focus:border-[#123D32]"
               />
             </label>
 
             <label className="block space-y-1.5 text-xs font-medium text-[#58655E]">
-              <span>كلمة المرور</span>
+              <span>{t.admin.adminPasswordLabel}</span>
               <input
                 type="password"
                 required
@@ -1056,16 +1282,16 @@ export function AdminDashboardClient({
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#123D32] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60 transition-colors"
             >
               <Lock className="size-4 text-[#C6A052]" />
-              <span>{loginLoading ? 'جاري التحقق...' : 'دخول آمن'}</span>
+              <span>{loginLoading ? t.admin.checkingLogin : t.admin.secureLoginBtn}</span>
             </button>
           </form>
 
           <div className="pt-4 border-t border-[#ECE8DD] text-center">
             <Link
-              href="/"
+              href={localizePath('/', locale)}
               className="text-xs font-medium text-[#123D32] hover:underline"
             >
-              العودة إلى الموقع الرئيسي
+              {t.admin.returnHome}
             </Link>
           </div>
         </section>
@@ -1081,7 +1307,8 @@ export function AdminDashboardClient({
     }
     if (propertySearch.trim()) {
       const q = propertySearch.trim().toLowerCase()
-      const text = `${p.title} ${p.city} ${p.neighborhood} ${p.property_type}`.toLowerCase()
+      const locProp = getLocalizedProperty(p, locale, catalog)
+      const text = `${p.title} ${locProp.title} ${p.city} ${locProp.city} ${p.neighborhood} ${locProp.neighborhood} ${p.property_type} ${locProp.property_type}`.toLowerCase()
       if (!text.includes(q)) return false
     }
     return true
@@ -1120,33 +1347,55 @@ export function AdminDashboardClient({
   )
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#F7F5EF] text-[#202923]">
+    <div dir={dir} className="min-h-screen bg-[#F7F5EF] text-[#202923]">
       <header className="sticky top-0 z-30 bg-[#123D32] text-white border-b border-[#C6A052]/30">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <span className="flex size-9 items-center justify-center rounded-full border border-[#C6A052] text-base font-bold text-[#C6A052]">
-              ن
+              {locale === 'ar' ? 'ن' : 'N'}
             </span>
             <div>
               <strong className="text-sm sm:text-base font-bold block">
-                لوحة تحكم NFAS IMMO
+                {t.admin.headerBadge}
               </strong>
               <span className="text-[11px] text-white/70">
                 {adminEmail} ·{' '}
                 {storageMode === 'supabase'
-                  ? 'قاعدة بيانات Supabase'
-                  : 'وضع التخزين المحلي التجريبي'}
+                  ? t.admin.modeSupabase
+                  : t.admin.modeDemo}
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            <div
+              role="group"
+              aria-label={t.nav.languageLabel}
+              className="hidden sm:inline-flex items-center rounded-lg border border-white/15 bg-white/5 p-0.5 text-[11px] font-semibold"
+            >
+              {SUPPORTED_LOCALES.map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => setLocale(loc)}
+                  aria-pressed={locale === loc}
+                  className={`rounded-md px-2 py-1 transition-colors whitespace-nowrap ${
+                    locale === loc
+                      ? 'bg-[#C6A052] text-[#0C2D26] font-bold'
+                      : 'text-white/80 hover:text-white'
+                  }`}
+                >
+                  {LOCALE_SWITCHER_LABELS[loc]}
+                </button>
+              ))}
+            </div>
+
             <Link
-              href="/"
+              href={localizePath('/', locale)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 px-3 py-2 text-xs font-medium text-white hover:bg-white/10"
             >
               <Home className="size-3.5" />
-              <span className="hidden sm:inline">الموقع</span>
+              <span className="hidden sm:inline">{t.admin.viewPublicSite}</span>
             </Link>
             {authMode !== 'dev-preview' && (
               <button
@@ -1155,7 +1404,7 @@ export function AdminDashboardClient({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#C6A052] px-3.5 py-2 text-xs font-bold text-[#0C2D26] hover:bg-[#d4b064]"
               >
                 <LogOut className="size-3.5" />
-                <span>خروج</span>
+                <span>{t.admin.logoutBtn}</span>
               </button>
             )}
           </div>
@@ -1165,51 +1414,48 @@ export function AdminDashboardClient({
       <main className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 py-8 space-y-8">
         {authMode === 'dev-preview' && (
           <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs leading-6 text-amber-900">
-            <strong className="font-bold">وضع المعاينة التطويري (بيئة التطوير فقط):</strong>{' '}
-            تفتح لوحة التحكم الآن مباشرة بدون تسجيل دخول لتسهيل المعاينة في وضع التطوير (
-            <span dir="ltr" className="font-mono">
-              NODE_ENV=development
-            </span>
-            ). تظل المصادقة الكاملة مفعّلة وإلزامية في بيئة الإنتاج وعند ربط Supabase أو إعداد بيانات الإدارة.
+            <strong className="font-bold">dev-preview:</strong>{' '}
+            {t.admin.authUnconfiguredNote}
           </div>
         )}
+
         {stats && (
           <section
-            aria-label="إحصائيات لوحة الإدارة"
+            aria-label={t.admin.headerBadge}
             className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4"
           >
             <div className="rounded-xl bg-white border border-[#E2DDD0] p-4">
-              <p className="text-xs text-[#58655E]">إجمالي العقارات</p>
+              <p className="text-xs text-[#58655E]">{t.admin.stats.totalProperties}</p>
               <p className="mt-1.5 text-2xl font-bold tabular-nums text-[#123D32]">
                 {stats.totalProperties}
               </p>
             </div>
             <div className="rounded-xl bg-white border border-[#E2DDD0] p-4">
-              <p className="text-xs text-[#58655E]">العقارات المنشورة</p>
+              <p className="text-xs text-[#58655E]">{t.admin.stats.published}</p>
               <p className="mt-1.5 text-2xl font-bold tabular-nums text-emerald-700">
                 {stats.publishedProperties}
               </p>
             </div>
             <div className="rounded-xl bg-white border border-[#E2DDD0] p-4">
-              <p className="text-xs text-[#58655E]">العقارات قيد المراجعة</p>
+              <p className="text-xs text-[#58655E]">{t.statuses.pending_review}</p>
               <p className="mt-1.5 text-2xl font-bold tabular-nums text-amber-700">
                 {stats.reviewProperties}
               </p>
             </div>
             <div className="rounded-xl bg-white border border-[#E2DDD0] p-4">
-              <p className="text-xs text-[#58655E]">العقارات المميزة</p>
+              <p className="text-xs text-[#58655E]">{t.admin.stats.featured}</p>
               <p className="mt-1.5 text-2xl font-bold tabular-nums text-[#9B7732]">
                 {stats.featuredProperties}
               </p>
             </div>
             <div className="rounded-xl bg-white border border-[#E2DDD0] p-4">
-              <p className="text-xs text-[#58655E]">إجمالي الاستفسارات</p>
+              <p className="text-xs text-[#58655E]">{t.admin.tabs.inquiries}</p>
               <p className="mt-1.5 text-2xl font-bold tabular-nums text-[#123D32]">
                 {stats.totalInquiries}
               </p>
             </div>
             <div className="rounded-xl bg-white border border-[#E2DDD0] p-4">
-              <p className="text-xs text-[#58655E]">أحدث الاستفسارات</p>
+              <p className="text-xs text-[#58655E]">{t.admin.stats.newInquiries}</p>
               <p className="mt-1.5 text-2xl font-bold tabular-nums text-[#123D32]">
                 {stats.newInquiries}
               </p>
@@ -1229,7 +1475,7 @@ export function AdminDashboardClient({
               }`}
             >
               <Building2 className="size-4" />
-              <span>إدارة العقارات</span>
+              <span>{t.admin.tabs.properties}</span>
             </button>
             <button
               type="button"
@@ -1240,13 +1486,8 @@ export function AdminDashboardClient({
                   : 'text-[#58655E] hover:text-[#202923]'
               }`}
             >
-              <Users className="size-4" />
-              <span>الاستفسارات والطلبات</span>
-              {stats && stats.newInquiries > 0 && (
-                <span className="rounded-full bg-[#C6A052] px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-[#0C2D26]">
-                  {stats.newInquiries}
-                </span>
-              )}
+              <MessageCircle className="size-4" />
+              <span>{t.admin.tabs.inquiries}</span>
             </button>
             <button
               type="button"
@@ -1258,7 +1499,7 @@ export function AdminDashboardClient({
               }`}
             >
               <Globe className="size-4" />
-              <span>المواقع الجغرافية</span>
+              <span>{t.admin.tabs.locations}</span>
             </button>
             <button
               type="button"
@@ -1270,7 +1511,7 @@ export function AdminDashboardClient({
               }`}
             >
               <Tags className="size-4" />
-              <span>التصنيفات والأنواع</span>
+              <span>{t.admin.tabs.taxonomy}</span>
             </button>
             <button
               type="button"
@@ -1282,7 +1523,7 @@ export function AdminDashboardClient({
               }`}
             >
               <Settings className="size-4" />
-              <span>إعدادات الوكالة</span>
+              <span>{t.admin.tabs.settings}</span>
             </button>
           </div>
 
@@ -1293,7 +1534,7 @@ export function AdminDashboardClient({
               className="inline-flex items-center gap-2 rounded-xl bg-[#C6A052] px-5 py-2.5 text-xs font-bold text-[#0C2D26] hover:bg-[#d4b064]"
             >
               <Plus className="size-4" />
-              <span>إضافة عقار جديد</span>
+              <span>{t.admin.addNewProperty}</span>
             </button>
           )}
         </div>
@@ -1321,13 +1562,13 @@ export function AdminDashboardClient({
                   }}
                   className="rounded-lg bg-[#123D32] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0C2D26]"
                 >
-                  عرض في إدارة العقارات
+                  {t.admin.tabs.properties}
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setFeedback(null)}
-                aria-label="إغلاق التنبيه"
+                aria-label={t.common.close}
               >
                 <X className="size-4" />
               </button>
@@ -1345,45 +1586,28 @@ export function AdminDashboardClient({
                   setPropertySearch(e.target.value)
                   setPropertyPage(1)
                 }}
-                placeholder="ابحث بالعنوان، المدينة، أو الحي..."
-                aria-label="بحث في العقارات"
+                placeholder={t.admin.propertiesSearchPlaceholder}
+                aria-label={t.admin.propertiesSearchPlaceholder}
                 className="w-full sm:w-72 rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2 text-xs text-[#202923] outline-none focus:border-[#123D32]"
               />
               <div className="flex flex-wrap items-center gap-2">
-                {(
-                  [
-                    'all',
-                    'published',
-                    'pending_review',
-                    'under_review',
-                    'changes_requested',
-                    'draft',
-                    'rejected',
-                    'sold',
-                    'rented',
-                    'expired',
-                    'unavailable',
-                    'archived',
-                  ] as const
-                ).map(
-                  (st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => {
-                        setPropertyStatusFilter(st)
-                        setPropertyPage(1)
-                      }}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                        propertyStatusFilter === st
-                          ? 'bg-[#123D32] text-white'
-                          : 'bg-[#F7F5EF] text-[#58655E] hover:text-[#202923]'
-                      }`}
-                    >
-                      {st === 'all' ? 'الكل' : STATUS_AR[st]}
-                    </button>
-                  ),
-                )}
+                {(['all', ...PROPERTY_STATUS_KEYS] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => {
+                      setPropertyStatusFilter(st)
+                      setPropertyPage(1)
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                      propertyStatusFilter === st
+                        ? 'bg-[#123D32] text-white'
+                        : 'bg-[#F7F5EF] text-[#58655E] hover:text-[#202923]'
+                    }`}
+                  >
+                    {st === 'all' ? t.admin.allStatuses : t.statuses[st]}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -1391,9 +1615,7 @@ export function AdminDashboardClient({
               {filteredProperties.length === 0 ? (
                 <div className="p-12 text-center space-y-3">
                   <p className="text-sm font-medium text-[#202923]">
-                    {properties.length === 0
-                      ? 'لا توجد عقارات مسجلة حالياً.'
-                      : 'لا توجد عقارات مطابقة لعوامل التصفية.'}
+                    {t.admin.emptyProperties}
                   </p>
                   {properties.length === 0 && (
                     <button
@@ -1401,97 +1623,113 @@ export function AdminDashboardClient({
                       onClick={openNewPropertyForm}
                       className="rounded-xl bg-[#123D32] px-5 py-2.5 text-xs font-bold text-white"
                     >
-                      أضف أول عقار
+                      {t.admin.addNewProperty}
                     </button>
                   )}
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-right border-collapse text-sm">
+                  <table className="w-full text-start border-collapse text-sm">
                     <thead>
                       <tr className="border-b border-[#E2DDD0] bg-[#F7F5EF] text-xs text-[#58655E]">
-                        <th className="py-3 px-5">العقار</th>
-                        <th className="py-3 px-4">الموقع</th>
-                        <th className="py-3 px-4">المعاملة</th>
-                        <th className="py-3 px-4">السعر</th>
-                        <th className="py-3 px-4">الحالة</th>
-                        <th className="py-3 px-5 text-left">إجراءات</th>
+                        <th className="py-3 px-5 text-start">{t.admin.tableHeaders.property}</th>
+                        <th className="py-3 px-4 text-start">{t.admin.tableHeaders.location}</th>
+                        <th className="py-3 px-4 text-start">{t.admin.tableHeaders.typeTx}</th>
+                        <th className="py-3 px-4 text-start">{t.admin.tableHeaders.price}</th>
+                        <th className="py-3 px-4 text-start">{t.admin.tableHeaders.status}</th>
+                        <th className="py-3 px-5 text-end">{t.admin.tableHeaders.actions}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#ECE8DD] text-xs sm:text-sm">
-                      {pagedProperties.map((p) => (
-                        <tr key={p.id} className="hover:bg-[#F7F5EF]/50">
-                          <td className="py-3.5 px-5">
-                            <p className="font-bold text-[#123D32]">{p.title}</p>
-                            <p className="text-xs text-[#58655E]">
-                              {p.property_type} · {p.surface_area} م²
-                              {p.is_demo ? ' · عرض تجريبي' : ''}
-                            </p>
-                          </td>
-                          <td className="py-3.5 px-4 text-xs text-[#202923]">
-                            {p.neighborhood ? `${p.city} - ${p.neighborhood}` : p.city}
-                          </td>
-                          <td className="py-3.5 px-4 text-xs">
-                            {p.transaction_type === 'rent' ? 'للكراء' : 'للبيع'}
-                          </td>
-                          <td className="py-3.5 px-4 font-bold tabular-nums text-[#123D32] whitespace-nowrap">
-                            {formatMadPrice(p.price)}
-                          </td>
-                          <td className="py-3.5 px-4 text-xs">
-                            {STATUS_AR[p.status]}
-                          </td>
-                          <td className="py-3.5 px-5">
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => void handleQuickToggle(p, 'status')}
-                                title={
-                                  p.status === 'published'
-                                    ? 'إلغاء النشر'
-                                    : 'نشر العقار'
-                                }
-                                className="rounded-lg border border-[#E2DDD0] p-2 text-[#123D32] hover:bg-[#F7F5EF]"
-                              >
-                                {p.status === 'published' ? (
-                                  <Eye className="size-4" />
-                                ) : (
-                                  <EyeOff className="size-4 text-[#58655E]" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleQuickToggle(p, 'featured')}
-                                title={p.featured ? 'إلغاء التمييز' : 'تمييز العقار'}
-                                className="rounded-lg border border-[#E2DDD0] p-2 hover:bg-[#F7F5EF]"
-                              >
-                                <Star
-                                  className={`size-4 ${
+                      {pagedProperties.map((p) => {
+                        const localizedProp = getLocalizedProperty(p, locale, catalog)
+                        const txBadge = resolveTransactionBadgeLabel(
+                          p.transaction_type,
+                          p.transaction_type_code,
+                          catalog.transactionTypes,
+                          locale,
+                          t.transactions,
+                        )
+                        return (
+                          <tr key={p.id} className="hover:bg-[#F7F5EF]/50">
+                            <td className="py-3.5 px-5">
+                              <p className="font-bold text-[#123D32]">
+                                {localizedProp.title}
+                              </p>
+                              <p className="text-xs text-[#58655E]">
+                                {localizedProp.property_type} · {p.surface_area} {t.common.sqm}
+                                {p.is_demo ? ` · ${t.common.demoBadge}` : ''}
+                              </p>
+                            </td>
+                            <td className="py-3.5 px-4 text-xs text-[#202923]">
+                              {localizedProp.neighborhood
+                                ? `${localizedProp.city} - ${localizedProp.neighborhood}`
+                                : localizedProp.city}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs">{txBadge}</td>
+                            <td className="py-3.5 px-4 font-bold tabular-nums text-[#123D32] whitespace-nowrap">
+                              {formatMadPrice(p.price, locale)}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs">
+                              {t.statuses[p.status]}
+                            </td>
+                            <td className="py-3.5 px-5">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleQuickToggle(p, 'status')}
+                                  title={
+                                    p.status === 'published'
+                                      ? t.statuses.draft
+                                      : t.statuses.published
+                                  }
+                                  className="rounded-lg border border-[#E2DDD0] p-2 text-[#123D32] hover:bg-[#F7F5EF]"
+                                >
+                                  {p.status === 'published' ? (
+                                    <Eye className="size-4" />
+                                  ) : (
+                                    <EyeOff className="size-4 text-[#58655E]" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleQuickToggle(p, 'featured')}
+                                  title={
                                     p.featured
-                                      ? 'fill-[#C6A052] text-[#C6A052]'
-                                      : 'text-[#58655E]'
-                                  }`}
-                                />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openEditPropertyForm(p)}
-                                title="تعديل"
-                                className="rounded-lg border border-[#E2DDD0] p-2 text-[#123D32] hover:bg-[#F7F5EF]"
-                              >
-                                <Pencil className="size-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteCandidate(p)}
-                                title="حذف"
-                                className="rounded-lg border border-[#E2DDD0] p-2 text-red-700 hover:bg-red-50"
-                              >
-                                <Trash2 className="size-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                                      ? t.admin.toggleFeatureOff
+                                      : t.admin.toggleFeatureOn
+                                  }
+                                  className="rounded-lg border border-[#E2DDD0] p-2 hover:bg-[#F7F5EF]"
+                                >
+                                  <Star
+                                    className={`size-4 ${
+                                      p.featured
+                                        ? 'fill-[#C6A052] text-[#C6A052]'
+                                        : 'text-[#58655E]'
+                                    }`}
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditPropertyForm(p)}
+                                  title={t.common.edit}
+                                  className="rounded-lg border border-[#E2DDD0] p-2 text-[#123D32] hover:bg-[#F7F5EF]"
+                                >
+                                  <Pencil className="size-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteCandidate(p)}
+                                  title={t.common.delete}
+                                  className="rounded-lg border border-[#E2DDD0] p-2 text-red-700 hover:bg-red-50"
+                                >
+                                  <Trash2 className="size-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1506,10 +1744,10 @@ export function AdminDashboardClient({
                   onClick={() => setPropertyPage((p) => Math.max(1, p - 1))}
                   className="rounded-lg border border-[#E2DDD0] bg-white px-3 py-1.5 disabled:opacity-40"
                 >
-                  السابق
+                  {t.catalog.previous}
                 </button>
                 <span className="tabular-nums text-[#58655E]">
-                  صفحة {safePropertyPage} من {propertyTotalPages}
+                  {t.catalog.pageLabel} {safePropertyPage} {t.catalog.ofLabel} {propertyTotalPages}
                 </span>
                 <button
                   type="button"
@@ -1517,7 +1755,7 @@ export function AdminDashboardClient({
                   onClick={() => setPropertyPage((p) => Math.min(propertyTotalPages, p + 1))}
                   className="rounded-lg border border-[#E2DDD0] bg-white px-3 py-1.5 disabled:opacity-40"
                 >
-                  التالي
+                  {t.catalog.next}
                 </button>
               </div>
             )}
@@ -1535,16 +1773,22 @@ export function AdminDashboardClient({
                     setInquirySearch(e.target.value)
                     setInquiryPage(1)
                   }}
-                  placeholder="ابحث بالاسم، الهاتف، أو المدينة..."
-                  aria-label="بحث في الاستفسارات"
+                  placeholder={t.admin.inquiries.searchPlaceholder}
+                  aria-label={t.admin.inquiries.searchPlaceholder}
                   className="w-full sm:w-72 rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2 text-xs text-[#202923] outline-none focus:border-[#123D32]"
                 />
                 <div className="flex flex-wrap gap-2">
                   {(
                     [
-                      { id: 'all', label: 'كل الأنواع' },
-                      { id: 'owners', label: 'عروض عقارات الملاك (بيع / كراء)' },
-                      { id: 'seekers', label: 'استفسارات العملاء' },
+                      { id: 'all', label: t.admin.inquiries.allTypes },
+                      {
+                        id: 'owners',
+                        label: `${t.inquiryTypes.sell} / ${t.inquiryTypes.lease_out}`,
+                      },
+                      {
+                        id: 'seekers',
+                        label: `${t.inquiryTypes.buy} / ${t.inquiryTypes.rent}`,
+                      },
                     ] as const
                   ).map((item) => (
                     <button
@@ -1582,7 +1826,9 @@ export function AdminDashboardClient({
                           : 'bg-[#F7F5EF] text-[#58655E] hover:text-[#202923]'
                       }`}
                     >
-                      {st === 'all' ? 'كل الحالات' : INQUIRY_STATUS_AR[st]}
+                      {st === 'all'
+                        ? t.admin.inquiries.allStatuses
+                        : t.inquiryStatuses[st]}
                     </button>
                   ),
                 )}
@@ -1592,7 +1838,7 @@ export function AdminDashboardClient({
             <div className="rounded-2xl bg-white border border-[#E2DDD0] overflow-hidden">
               {filteredInquiries.length === 0 ? (
                 <div className="p-10 text-center text-sm text-[#58655E]">
-                  لا توجد استفسارات مطابقة لهذه الحالة حالياً.
+                  {t.admin.inquiries.empty}
                 </div>
               ) : (
                 <div className="divide-y divide-[#ECE8DD]">
@@ -1602,9 +1848,17 @@ export function AdminDashboardClient({
                       inq.inquiry_type === 'lease_out'
                     const waHref = buildWhatsappUrl(
                       inq.phone,
-                      `السلام عليكم ${inq.customer_name}، نتواصل معكم من فريق NFAS IMMO بخصوص طلبكم${
-                        inq.property_title ? `: ${inq.property_title}` : '.'
-                      }`,
+                      locale === 'fr'
+                        ? `Bonjour ${inq.customer_name}, l'équipe NFAS IMMO vous contacte suite à votre demande${
+                            inq.property_title ? ` : ${inq.property_title}` : '.'
+                          }`
+                        : locale === 'en'
+                          ? `Hello ${inq.customer_name}, NFAS IMMO is contacting you regarding your inquiry${
+                              inq.property_title ? `: ${inq.property_title}` : '.'
+                            }`
+                          : `السلام عليكم ${inq.customer_name}، نتواصل معكم من فريق NFAS IMMO بخصوص طلبكم${
+                              inq.property_title ? `: ${inq.property_title}` : '.'
+                            }`,
                     )
 
                     return (
@@ -1624,11 +1878,10 @@ export function AdminDashboardClient({
                                   : 'bg-[#F7F5EF] text-[#58655E]'
                               }`}
                             >
-                              {INQUIRY_TYPE_AR[inq.inquiry_type] ||
-                                inq.inquiry_type}
+                              {t.inquiryTypes[inq.inquiry_type] || inq.inquiry_type}
                             </span>
                             <span className="rounded-md bg-[#ECE8DD] px-2 py-0.5 text-[11px] font-medium text-[#202923]">
-                              {INQUIRY_STATUS_AR[inq.status]}
+                              {t.inquiryStatuses[inq.status]}
                             </span>
                             {inq.property_title && (
                               <span className="font-semibold text-[#9B7732]">
@@ -1651,7 +1904,7 @@ export function AdminDashboardClient({
                               className="inline-flex items-center gap-1 rounded-md border border-[#E2DDD0] bg-[#F7F5EF] px-2 py-1 text-[11px] font-medium text-[#123D32] hover:bg-[#ECE8DD]"
                             >
                               <Phone className="size-3" />
-                              <span>اتصال</span>
+                              <span dir="ltr">{inq.phone}</span>
                             </a>
                             {waHref.startsWith('http') && (
                               <a
@@ -1661,7 +1914,7 @@ export function AdminDashboardClient({
                                 className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800"
                               >
                                 <MessageCircle className="size-3" />
-                                <span>واتساب</span>
+                                <span>WhatsApp</span>
                               </a>
                             )}
                           </div>
@@ -1672,11 +1925,13 @@ export function AdminDashboardClient({
                             inq.asking_price) && (
                             <div className="flex flex-wrap gap-3 rounded-lg bg-[#F7F5EF] border border-[#E2DDD0] px-3 py-2 text-xs text-[#123D32]">
                               {inq.property_type && (
-                                <span>النوع: {inq.property_type}</span>
+                                <span>
+                                  {t.propertyDetail.type}: {inq.property_type}
+                                </span>
                               )}
                               {inq.city && (
                                 <span>
-                                  الموقع:{' '}
+                                  {t.admin.tableHeaders.location}:{' '}
                                   {inq.neighborhood
                                     ? `${inq.city} - ${inq.neighborhood}`
                                     : inq.city}
@@ -1684,14 +1939,14 @@ export function AdminDashboardClient({
                               )}
                               {inq.surface_area ? (
                                 <span className="tabular-nums">
-                                  المساحة: {inq.surface_area} م²
+                                  {t.propertyDetail.area}: {inq.surface_area} {t.common.sqm}
                                 </span>
                               ) : null}
                               {inq.asking_price ? (
                                 <span className="tabular-nums font-bold">
-                                  السعر المقترح: {formatMadPrice(inq.asking_price)}
+                                  {t.common.priceLabel}: {formatMadPrice(inq.asking_price, locale)}
                                   {inq.inquiry_type === 'lease_out'
-                                    ? ' / شهر'
+                                    ? ` / ${t.common.perMonth}`
                                     : ''}
                                 </span>
                               ) : null}
@@ -1710,18 +1965,17 @@ export function AdminDashboardClient({
                                   href={imgUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  title="معاينة الصورة بالحجم الكامل"
                                   className="group relative size-18 rounded-lg overflow-hidden border border-[#E2DDD0] bg-[#ECE8DD] block"
                                 >
                                   <Image
                                     src={imgUrl}
-                                    alt={`صورة عقار مالك ${idx + 1}`}
+                                    alt={`${t.inquiry.propertyImageAlt} ${idx + 1}`}
                                     fill
                                     sizes="72px"
                                     referrerPolicy="no-referrer"
                                     className="object-cover"
                                   />
-                                  <span className="absolute bottom-1 left-1 rounded bg-black/65 p-0.5 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                                  <span className="absolute bottom-1 end-1 rounded bg-black/65 p-0.5 text-white opacity-0 group-hover:opacity-100 transition-opacity">
                                     <ExternalLink className="size-3" />
                                   </span>
                                 </a>
@@ -1738,13 +1992,13 @@ export function AdminDashboardClient({
                               className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#123D32] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0C2D26]"
                             >
                               <FilePlus2 className="size-3.5 text-[#C6A052]" />
-                              <span>تحويل إلى إعلان عقاري</span>
+                              <span>{t.admin.form.createProperty}</span>
                             </button>
                           )}
 
                           <div className="flex items-center gap-2">
                             <select
-                              aria-label={`تغيير حالة طلب ${inq.customer_name}`}
+                              aria-label={`${t.admin.inquiries.headers.status} — ${inq.customer_name}`}
                               value={inq.status}
                               onChange={(e) =>
                                 void handleInquiryStatus(
@@ -1754,18 +2008,26 @@ export function AdminDashboardClient({
                               }
                               className="rounded-lg border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-2 text-xs font-medium text-[#202923]"
                             >
-                              <option value="new">جديد</option>
-                              <option value="contacted">تم التواصل</option>
-                              <option value="in_progress">قيد المتابعة</option>
-                              <option value="completed">مكتمل</option>
-                              <option value="archived">مؤرشف</option>
+                              {(
+                                [
+                                  'new',
+                                  'contacted',
+                                  'in_progress',
+                                  'completed',
+                                  'archived',
+                                ] as const
+                              ).map((st) => (
+                                <option key={st} value={st}>
+                                  {t.inquiryStatuses[st]}
+                                </option>
+                              ))}
                             </select>
 
                             <button
                               type="button"
                               onClick={() => setDeleteInquiryCandidate(inq)}
-                              title="حذف الطلب"
-                              aria-label={`حذف طلب ${inq.customer_name}`}
+                              title={t.common.delete}
+                              aria-label={`${t.common.delete} ${inq.customer_name}`}
                               className="rounded-lg border border-[#E2DDD0] p-2 text-red-700 hover:bg-red-50"
                             >
                               <Trash2 className="size-4" />
@@ -1787,10 +2049,10 @@ export function AdminDashboardClient({
                   onClick={() => setInquiryPage((p) => Math.max(1, p - 1))}
                   className="rounded-lg border border-[#E2DDD0] bg-white px-3 py-1.5 disabled:opacity-40"
                 >
-                  السابق
+                  {t.catalog.previous}
                 </button>
                 <span className="tabular-nums text-[#58655E]">
-                  صفحة {safeInquiryPage} من {inquiryTotalPages}
+                  {t.catalog.pageLabel} {safeInquiryPage} {t.catalog.ofLabel} {inquiryTotalPages}
                 </span>
                 <button
                   type="button"
@@ -1798,7 +2060,7 @@ export function AdminDashboardClient({
                   onClick={() => setInquiryPage((p) => Math.min(inquiryTotalPages, p + 1))}
                   className="rounded-lg border border-[#E2DDD0] bg-white px-3 py-1.5 disabled:opacity-40"
                 >
-                  التالي
+                  {t.catalog.next}
                 </button>
               </div>
             )}
@@ -1819,12 +2081,12 @@ export function AdminDashboardClient({
             className="rounded-2xl bg-white border border-[#E2DDD0] p-6 sm:p-8 space-y-5 max-w-3xl"
           >
             <h2 className="text-lg font-bold text-[#123D32]">
-              إعدادات التواصل والواجهة الرئيسية
+              {t.admin.settings.heading}
             </h2>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                <span>اسم الوكالة</span>
+                <span>{t.admin.settings.agencyName}</span>
                 <input
                   type="text"
                   value={settings.agency_name}
@@ -1835,7 +2097,7 @@ export function AdminDashboardClient({
                 />
               </label>
               <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                <span>رقم الهاتف</span>
+                <span>{t.admin.settings.phone}</span>
                 <input
                   type="text"
                   dir="ltr"
@@ -1843,11 +2105,11 @@ export function AdminDashboardClient({
                   onChange={(e) =>
                     setSettings({ ...settings, phone: e.target.value })
                   }
-                  className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-right text-[#202923]"
+                  className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-start text-[#202923]"
                 />
               </label>
               <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                <span>رقم واتساب (مع رمز الدولة مثل 2126...)</span>
+                <span>{t.admin.settings.whatsapp}</span>
                 <input
                   type="text"
                   dir="ltr"
@@ -1855,11 +2117,11 @@ export function AdminDashboardClient({
                   onChange={(e) =>
                     setSettings({ ...settings, whatsapp: e.target.value })
                   }
-                  className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-right text-[#202923]"
+                  className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-start text-[#202923]"
                 />
               </label>
               <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                <span>البريد الإلكتروني</span>
+                <span>{t.admin.settings.email}</span>
                 <input
                   type="email"
                   dir="ltr"
@@ -1867,13 +2129,13 @@ export function AdminDashboardClient({
                   onChange={(e) =>
                     setSettings({ ...settings, email: e.target.value })
                   }
-                  className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-right text-[#202923]"
+                  className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-start text-[#202923]"
                 />
               </label>
             </div>
 
             <label className="block space-y-1 text-xs font-medium text-[#58655E]">
-              <span>العنوان</span>
+              <span>{t.admin.settings.address}</span>
               <input
                 type="text"
                 value={settings.address}
@@ -1885,7 +2147,7 @@ export function AdminDashboardClient({
             </label>
 
             <label className="block space-y-1 text-xs font-medium text-[#58655E]">
-              <span>العنوان الرئيسي في الواجهة</span>
+              <span>{t.admin.settings.heroTitle}</span>
               <input
                 type="text"
                 value={settings.hero_title}
@@ -1897,7 +2159,7 @@ export function AdminDashboardClient({
             </label>
 
             <label className="block space-y-1 text-xs font-medium text-[#58655E]">
-              <span>النص التوضيحي في الواجهة</span>
+              <span>{t.admin.settings.heroSubtitle}</span>
               <textarea
                 rows={2}
                 value={settings.hero_subtitle}
@@ -1909,7 +2171,7 @@ export function AdminDashboardClient({
             </label>
 
             <label className="block space-y-1 text-xs font-medium text-[#58655E]">
-              <span>عنوان محركات البحث (SEO Title)</span>
+              <span>{t.admin.settings.seoTitle}</span>
               <input
                 type="text"
                 value={settings.seo_title}
@@ -1921,7 +2183,7 @@ export function AdminDashboardClient({
             </label>
 
             <label className="block space-y-1 text-xs font-medium text-[#58655E]">
-              <span>وصف محركات البحث (SEO Description)</span>
+              <span>{t.admin.settings.seoDescription}</span>
               <textarea
                 rows={2}
                 value={settings.seo_description}
@@ -1932,12 +2194,104 @@ export function AdminDashboardClient({
               />
             </label>
 
+            <details className="rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] p-4 space-y-4">
+              <summary className="cursor-pointer text-xs font-bold text-[#123D32]">
+                {t.admin.settings.translationsSection}
+              </summary>
+              <div className="grid gap-6 sm:grid-cols-2 pt-3 border-t border-[#E2DDD0]">
+                {(['fr', 'en'] as const).map((lang) => {
+                  const tx = settings.translations?.[lang] || {}
+                  return (
+                    <div key={lang} dir="ltr" className="space-y-3 text-left">
+                      <p className="text-xs font-bold text-[#123D32] uppercase">
+                        {lang === 'fr' ? 'Français (FR)' : 'English (EN)'}
+                      </p>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                        <span>{t.admin.settings.agencyName}</span>
+                        <input
+                          type="text"
+                          value={tx.agency_name || ''}
+                          onChange={(e) =>
+                            updateSettingsTranslation(lang, 'agency_name', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                        <span>{t.admin.settings.address}</span>
+                        <input
+                          type="text"
+                          value={tx.address || ''}
+                          onChange={(e) =>
+                            updateSettingsTranslation(lang, 'address', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                        <span>{t.admin.settings.heroTitle}</span>
+                        <input
+                          type="text"
+                          value={tx.hero_title || ''}
+                          onChange={(e) =>
+                            updateSettingsTranslation(lang, 'hero_title', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                        <span>{t.admin.settings.heroSubtitle}</span>
+                        <textarea
+                          rows={2}
+                          value={tx.hero_subtitle || ''}
+                          onChange={(e) =>
+                            updateSettingsTranslation(
+                              lang,
+                              'hero_subtitle',
+                              e.target.value,
+                            )
+                          }
+                          className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                        <span>{t.admin.settings.seoTitle}</span>
+                        <input
+                          type="text"
+                          value={tx.seo_title || ''}
+                          onChange={(e) =>
+                            updateSettingsTranslation(lang, 'seo_title', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                        <span>{t.admin.settings.seoDescription}</span>
+                        <textarea
+                          rows={2}
+                          value={tx.seo_description || ''}
+                          onChange={(e) =>
+                            updateSettingsTranslation(
+                              lang,
+                              'seo_description',
+                              e.target.value,
+                            )
+                          }
+                          className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                        />
+                      </label>
+                    </div>
+                  )
+                })}
+              </div>
+            </details>
+
             <button
               type="submit"
               disabled={savingSettings}
               className="rounded-xl bg-[#123D32] px-6 py-3 text-sm font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60"
             >
-              {savingSettings ? 'جاري الحفظ...' : 'حفظ الإعدادات'}
+              {savingSettings ? t.common.saving : t.admin.settings.saveBtn}
             </button>
           </form>
         )}
@@ -1953,16 +2307,12 @@ export function AdminDashboardClient({
           <div className="relative w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white border border-[#E2DDD0] p-6 sm:p-8 space-y-6">
             <div className="flex items-center justify-between border-b border-[#ECE8DD] pb-4">
               <h2 id="property-form-modal-title" className="text-xl font-bold text-[#123D32]">
-                {form.id
-                  ? 'تعديل بيانات العقار'
-                  : form.sourceInquiryId
-                    ? 'تحويل طلب المالك إلى إعلان عقاري'
-                    : 'إضافة عقار جديد'}
+                {form.id ? t.admin.editProperty : t.admin.newProperty}
               </h2>
               <button
                 type="button"
                 onClick={() => setFormOpen(false)}
-                aria-label="إغلاق النموذج"
+                aria-label={t.common.close}
                 className="rounded-lg p-1.5 text-[#58655E] hover:text-[#202923]"
               >
                 <X className="size-5" />
@@ -1971,12 +2321,9 @@ export function AdminDashboardClient({
 
             {form.sourceInquiryId && (
               <div className="rounded-xl bg-[#F7F5EF] border border-[#C6A052]/50 px-4 py-3 text-xs leading-6 text-[#123D32]">
-                <strong className="font-bold">تحويل طلب المالك:</strong>{' '}
-                تم استيراد بيانات وصور العقار المرسلة من{' '}
                 <span dir="ltr" className="font-semibold">
                   {form.sourceInquiryOwner}
                 </span>
-                . راجع التفاصيل وحدد الموقع على الخريطة، ثم احفظ كمسودة (قيد المراجعة) أو اختر «منشور» لإظهاره فوراً في الموقع.
               </div>
             )}
 
@@ -1986,7 +2333,7 @@ export function AdminDashboardClient({
             >
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="sm:col-span-2 space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>عنوان العقار *</span>
+                  <span>{t.admin.form.titleAr}</span>
                   <input
                     type="text"
                     required
@@ -1997,7 +2344,7 @@ export function AdminDashboardClient({
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>نوع العقار *</span>
+                  <span>{t.admin.form.propertyType}</span>
                   <select
                     value={form.property_type_code || form.property_type}
                     onChange={(e) => {
@@ -2025,14 +2372,14 @@ export function AdminDashboardClient({
                       )}
                     {catalog.propertyTypes.map((pt) => (
                       <option key={pt.id} value={pt.code}>
-                        {pt.name_ar}
+                        {getLocalizedTaxonomyName(pt, 'property_types', locale)}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>استعمال العقار</span>
+                  <span>{t.admin.form.usage}</span>
                   <select
                     value={form.property_usage_code}
                     onChange={(e) =>
@@ -2040,17 +2387,17 @@ export function AdminDashboardClient({
                     }
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
                   >
-                    <option value="">غير محدد</option>
+                    <option value="">{t.admin.form.unspecified}</option>
                     {catalog.propertyUsages.map((usage) => (
                       <option key={usage.id} value={usage.code}>
-                        {usage.name_ar}
+                        {getLocalizedTaxonomyName(usage, 'property_usages', locale)}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>نوع المعاملة *</span>
+                  <span>{t.admin.form.transaction}</span>
                   <select
                     value={form.transaction_type_code || form.transaction_type}
                     onChange={(e) => {
@@ -2072,14 +2419,14 @@ export function AdminDashboardClient({
                   >
                     {catalog.transactionTypes.map((tx) => (
                       <option key={tx.id} value={tx.code}>
-                        {tx.name_ar}
+                        {getLocalizedTaxonomyName(tx, 'transaction_types', locale)}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>السعر (درهم مغربي) *</span>
+                  <span>{t.admin.form.priceMad}</span>
                   <input
                     type="number"
                     min={0}
@@ -2091,7 +2438,7 @@ export function AdminDashboardClient({
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>المساحة (م²) *</span>
+                  <span>{t.admin.form.surfaceArea} *</span>
                   <input
                     type="number"
                     min={0}
@@ -2105,7 +2452,7 @@ export function AdminDashboardClient({
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>إظهار الموقع على الخريطة العامة</span>
+                  <span>{t.admin.form.visibilityLabel}</span>
                   <select
                     value={form.location_visibility}
                     onChange={(e) =>
@@ -2116,14 +2463,14 @@ export function AdminDashboardClient({
                     }
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
                   >
-                    <option value="exact">موقع دقيق (Exact)</option>
-                    <option value="approximate">موقع تقريبي (Approximate)</option>
-                    <option value="city_only">المدينة فقط بدون نقطة (City only)</option>
+                    <option value="exact">{t.admin.form.visibilityOptions.exact}</option>
+                    <option value="approximate">{t.admin.form.visibilityOptions.approximate}</option>
+                    <option value="city_only">{t.admin.form.visibilityOptions.city_only}</option>
                   </select>
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>الجهة</span>
+                  <span>{t.admin.form.region}</span>
                   <select
                     value={form.region_id}
                     onChange={(e) =>
@@ -2132,22 +2479,24 @@ export function AdminDashboardClient({
                         region_id: e.target.value,
                         province_id: '',
                         city_id: '',
+                        city: '',
                         neighborhood_id: '',
+                        neighborhood: '',
                       })
                     }
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
                   >
-                    <option value="">كل الجهات</option>
+                    <option value="">{t.admin.form.chooseRegion}</option>
                     {formRegions.map((reg) => (
                       <option key={reg.id} value={reg.id}>
-                        {reg.name_ar}
+                        {getLocalizedLocationName(reg, locale)}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>الإقليم / العمالة</span>
+                  <span>{t.admin.form.province}</span>
                   <select
                     value={form.province_id}
                     onChange={(e) => {
@@ -2158,80 +2507,103 @@ export function AdminDashboardClient({
                         region_id: prov?.parent_id || form.region_id,
                         province_id: provId,
                         city_id: '',
+                        city: '',
                         neighborhood_id: '',
+                        neighborhood: '',
                       })
                     }}
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
                   >
-                    <option value="">كل الأقاليم والعمالات</option>
+                    <option value="">{t.admin.form.chooseProvince}</option>
                     {formProvinces.map((prov) => (
                       <option key={prov.id} value={prov.id}>
-                        {prov.name_ar}
+                        {getLocalizedLocationName(prov, locale)}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>المدينة *</span>
+                  <span>{t.admin.form.city}</span>
                   <select
-                    value={form.city}
+                    required
+                    value={form.city_id}
                     onChange={(e) => {
-                      const cityName = e.target.value
-                      const hierarchy = resolveCityHierarchy(cityName, null)
+                      const selectedCityId = e.target.value
+                      const matchedCity = formCities.find(
+                        (c) => c.id === selectedCityId,
+                      )
+                      if (!matchedCity) {
+                        setForm({
+                          ...form,
+                          city_id: '',
+                          city: '',
+                          neighborhood_id: '',
+                          neighborhood: '',
+                        })
+                        return
+                      }
+                      const hierarchy = resolveCityHierarchy(
+                        matchedCity.name_ar,
+                        matchedCity.id,
+                      )
                       setForm({
                         ...form,
-                        city: cityName,
-                        region_id: hierarchy.region_id || form.region_id,
-                        province_id: hierarchy.province_id || form.province_id,
-                        city_id: hierarchy.city_id,
+                        city: matchedCity.name_ar,
+                        city_id: matchedCity.id,
+                        province_id: hierarchy.province_id,
+                        region_id: hierarchy.region_id,
                         neighborhood: '',
                         neighborhood_id: '',
                       })
                     }}
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
                   >
-                    {form.city &&
-                      !formCities.some((c) => c.name_ar === form.city) && (
-                        <option value={form.city}>{form.city}</option>
-                      )}
+                    <option value="">{t.admin.form.chooseCity}</option>
                     {formCities.map((city) => (
-                      <option key={city.id} value={city.name_ar}>
-                        {city.name_ar}
+                      <option key={city.id} value={city.id}>
+                        {getLocalizedLocationName(city, locale)}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>الحي</span>
+                  <span>{t.admin.form.neighborhood}</span>
                   <input
                     type="text"
                     list="admin-form-neighborhoods"
+                    disabled={!form.city_id && !form.city}
                     value={form.neighborhood}
                     onChange={(e) => {
                       const val = e.target.value
+                      const cleanVal = val.trim().toLowerCase()
                       const matched = formNeighborhoods.find(
-                        (n) => n.name_ar === val,
+                        (n) =>
+                          n.name_ar === val ||
+                          n.name_fr.toLowerCase() === cleanVal ||
+                          (n.name_en || '').toLowerCase() === cleanVal ||
+                          getLocalizedLocationName(n, locale).toLowerCase() ===
+                            cleanVal,
                       )
                       setForm({
                         ...form,
-                        neighborhood: val,
+                        neighborhood: matched ? matched.name_ar : val,
                         neighborhood_id: matched?.id || '',
                       })
                     }}
-                    placeholder="اختر الحي أو أدخله..."
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
+                    placeholder={t.admin.form.neighborhoodPlaceholder}
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923] disabled:opacity-60"
                   />
                   <datalist id="admin-form-neighborhoods">
                     {formNeighborhoods.map((nh) => (
-                      <option key={nh.id} value={nh.name_ar} />
+                      <option key={nh.id} value={getLocalizedLocationName(nh, locale)} />
                     ))}
                   </datalist>
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>عدد الغرف</span>
+                  <span>{t.admin.form.bedrooms}</span>
                   <input
                     type="number"
                     min={0}
@@ -2244,7 +2616,7 @@ export function AdminDashboardClient({
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>عدد الحمامات</span>
+                  <span>{t.admin.form.bathrooms}</span>
                   <input
                     type="number"
                     min={0}
@@ -2256,6 +2628,18 @@ export function AdminDashboardClient({
                   />
                 </label>
 
+                <label className="sm:col-span-2 space-y-1 text-xs font-medium text-[#58655E]">
+                  <span>{t.admin.form.addressAr}</span>
+                  <input
+                    type="text"
+                    value={form.address}
+                    onChange={(e) =>
+                      setForm({ ...form, address: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
+                  />
+                </label>
+
                 <div className="sm:col-span-2 rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] p-3.5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label
@@ -2263,11 +2647,8 @@ export function AdminDashboardClient({
                       className="inline-flex items-center gap-1.5 text-xs font-bold text-[#123D32]"
                     >
                       <Link2 className="size-3.5 text-[#C6A052]" />
-                      <span>رابط الموقع (Google Maps أو إحداثيات مباشرة)</span>
+                      <span>{t.admin.form.mapsLinkLabel}</span>
                     </label>
-                    <span className="text-[11px] text-[#58655E]">
-                      يدعم روابط maps.app.goo.gl و google.com/maps أو (33.6167, -7.1167)
-                    </span>
                   </div>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
@@ -2315,8 +2696,8 @@ export function AdminDashboardClient({
                           void resolveLocationLink(locationLinkInput, true)
                         }
                       }}
-                      placeholder="https://maps.app.goo.gl/... أو https://www.google.com/maps/... أو 33.7798961,-7.1591167"
-                      className="flex-1 rounded-xl border border-[#E2DDD0] bg-white px-3.5 py-2.5 text-xs text-left text-[#202923] outline-none focus:border-[#123D32]"
+                      placeholder={t.admin.form.mapsLinkPlaceholder}
+                      className="flex-1 rounded-xl border border-[#E2DDD0] bg-white px-3.5 py-2.5 text-xs text-start text-[#202923] outline-none focus:border-[#123D32]"
                     />
                     <button
                       type="button"
@@ -2336,7 +2717,9 @@ export function AdminDashboardClient({
                         <MapPin className="size-3.5 text-[#C6A052]" />
                       )}
                       <span>
-                        {resolvingLocationLink ? 'جاري الاستخراج...' : 'استخراج الموقع'}
+                        {resolvingLocationLink
+                          ? t.admin.form.resolvingLink
+                          : t.admin.form.resolveLinkBtn}
                       </span>
                     </button>
                   </div>
@@ -2346,7 +2729,7 @@ export function AdminDashboardClient({
                       className="flex items-center gap-1.5 text-[11px] font-medium text-[#58655E]"
                     >
                       <Loader2 className="size-3 animate-spin text-[#C6A052]" />
-                      <span>جاري قراءة الرابط المختصر واستخراج الإحداثيات...</span>
+                      <span>{t.admin.form.resolvingLink}</span>
                     </p>
                   )}
                   {locationLinkStatus && (
@@ -2364,7 +2747,7 @@ export function AdminDashboardClient({
                 </div>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>خط العرض (Latitude)</span>
+                  <span>{t.admin.form.latitudeLabel}</span>
                   <input
                     type="text"
                     dir="ltr"
@@ -2373,12 +2756,12 @@ export function AdminDashboardClient({
                     onChange={(e) =>
                       setForm({ ...form, latitude: e.target.value })
                     }
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-right text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-start text-[#202923]"
                   />
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>خط الطول (Longitude)</span>
+                  <span>{t.admin.form.longitudeLabel}</span>
                   <input
                     type="text"
                     dir="ltr"
@@ -2387,7 +2770,7 @@ export function AdminDashboardClient({
                     onChange={(e) =>
                       setForm({ ...form, longitude: e.target.value })
                     }
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-right text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-start text-[#202923]"
                   />
                 </label>
               </div>
@@ -2395,14 +2778,16 @@ export function AdminDashboardClient({
               <DynamicAdminLocationPicker
                 latitude={form.latitude}
                 longitude={form.longitude}
-                city={form.city}
+                city={pickerDisplayCity}
+                cityCenter={selectedCityCenter}
+                locale={locale}
                 onChangeCoordinates={(lat, lng) =>
                   setForm((prev) => ({ ...prev, latitude: lat, longitude: lng }))
                 }
               />
 
               <label className="block space-y-1 text-xs font-medium text-[#58655E]">
-                <span>الوصف التفصيلي بالعربية</span>
+                <span>{t.admin.form.descriptionAr}</span>
                 <textarea
                   rows={4}
                   value={form.description}
@@ -2415,39 +2800,172 @@ export function AdminDashboardClient({
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>المميزات (مفصولة بفاصلة)</span>
+                  <span>{t.admin.form.featuresComma}</span>
                   <input
                     type="text"
                     value={form.featuresText}
                     onChange={(e) =>
                       setForm({ ...form, featuresText: e.target.value })
                     }
-                    placeholder="مسبح، حديقة، مرآب"
+                    placeholder={t.admin.form.featuresPlaceholder}
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
                   />
                 </label>
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
-                  <span>المرافق القريبة (مفصولة بفاصلة)</span>
+                  <span>{t.admin.form.amenitiesComma}</span>
                   <input
                     type="text"
                     value={form.amenitiesText}
                     onChange={(e) =>
                       setForm({ ...form, amenitiesText: e.target.value })
                     }
-                    placeholder="قرب الشاطئ، مدارس، متاجر"
+                    placeholder={t.admin.form.amenitiesPlaceholder}
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
                   />
                 </label>
               </div>
 
+              <details className="rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] p-4 space-y-4">
+                <summary className="cursor-pointer text-xs font-bold text-[#123D32]">
+                  {t.admin.form.translationsSummary}
+                </summary>
+                <div className="grid gap-5 sm:grid-cols-2 pt-3 border-t border-[#E2DDD0]">
+                  <div dir="ltr" className="space-y-3 text-left">
+                    <p className="text-xs font-bold text-[#123D32]">Français (FR)</p>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                      <span>{t.admin.form.titleFr}</span>
+                      <input
+                        type="text"
+                        value={form.title_fr}
+                        onChange={(e) =>
+                          setForm({ ...form, title_fr: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                      <span>{t.admin.form.addressFr}</span>
+                      <input
+                        type="text"
+                        value={form.address_fr}
+                        onChange={(e) =>
+                          setForm({ ...form, address_fr: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                      <span>{t.admin.form.descriptionFr}</span>
+                      <textarea
+                        rows={3}
+                        value={form.description_fr}
+                        onChange={(e) =>
+                          setForm({ ...form, description_fr: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                      <span>{t.propertyDetail.featuresHeading} (FR)</span>
+                      <input
+                        type="text"
+                        value={form.featuresText_fr}
+                        onChange={(e) =>
+                          setForm({ ...form, featuresText_fr: e.target.value })
+                        }
+                        placeholder="Piscine, Jardin, Garage"
+                        className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                      <span>{t.propertyDetail.amenitiesHeading} (FR)</span>
+                      <input
+                        type="text"
+                        value={form.amenitiesText_fr}
+                        onChange={(e) =>
+                          setForm({ ...form, amenitiesText_fr: e.target.value })
+                        }
+                        placeholder="Proche de la plage, Écoles"
+                        className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                      />
+                    </label>
+                  </div>
+
+                  <div dir="ltr" className="space-y-3 text-left">
+                    <p className="text-xs font-bold text-[#123D32]">English (EN)</p>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                      <span>{t.admin.form.titleEn}</span>
+                      <input
+                        type="text"
+                        value={form.title_en}
+                        onChange={(e) =>
+                          setForm({ ...form, title_en: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                      <span>{t.admin.form.addressEn}</span>
+                      <input
+                        type="text"
+                        value={form.address_en}
+                        onChange={(e) =>
+                          setForm({ ...form, address_en: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                      <span>{t.admin.form.descriptionEn}</span>
+                      <textarea
+                        rows={3}
+                        value={form.description_en}
+                        onChange={(e) =>
+                          setForm({ ...form, description_en: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                      <span>{t.propertyDetail.featuresHeading} (EN)</span>
+                      <input
+                        type="text"
+                        value={form.featuresText_en}
+                        onChange={(e) =>
+                          setForm({ ...form, featuresText_en: e.target.value })
+                        }
+                        placeholder="Private pool, Garden, Garage"
+                        className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#58655E]">
+                      <span>{t.propertyDetail.amenitiesHeading} (EN)</span>
+                      <input
+                        type="text"
+                        value={form.amenitiesText_en}
+                        onChange={(e) =>
+                          setForm({ ...form, amenitiesText_en: e.target.value })
+                        }
+                        placeholder="Near the beach, Schools"
+                        className="w-full rounded-lg border border-[#E2DDD0] bg-white px-3 py-2 text-xs text-[#202923]"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </details>
+
               <div className="space-y-3 rounded-xl bg-[#F7F5EF] border border-[#E2DDD0] p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-[#123D32]">
-                    صور العقار ({form.images.length})
+                    {t.admin.form.galleryLabel} ({form.images.length})
                   </span>
                   <label className="inline-flex items-center gap-2 rounded-lg bg-[#123D32] px-3.5 py-2 text-xs font-bold text-white cursor-pointer hover:bg-[#0C2D26]">
                     <Upload className="size-3.5" />
-                    <span>{uploadingImage ? (uploadProgressText || 'جاري الرفع...') : 'رفع صور'}</span>
+                    <span>
+                      {uploadingImage
+                        ? `${t.admin.form.uploadingImages} (${uploadProgressText})`
+                        : t.admin.form.uploadImages}
+                    </span>
                     <input
                       type="file"
                       multiple
@@ -2470,7 +2988,7 @@ export function AdminDashboardClient({
                           <div className="relative size-12 rounded overflow-hidden shrink-0 bg-[#ECE8DD]">
                             <Image
                               src={url}
-                              alt={`صورة ${idx + 1}`}
+                              alt={`${t.inquiry.propertyImageAlt} ${idx + 1}`}
                               fill
                               sizes="48px"
                               referrerPolicy="no-referrer"
@@ -2486,7 +3004,7 @@ export function AdminDashboardClient({
                             type="button"
                             onClick={() => moveImage(idx, -1)}
                             disabled={idx === 0}
-                            aria-label="تقديم الصورة"
+                            aria-label="Move up"
                             className="p-1 text-[#58655E] disabled:opacity-30"
                           >
                             <ArrowUp className="size-3.5" />
@@ -2495,7 +3013,7 @@ export function AdminDashboardClient({
                             type="button"
                             onClick={() => moveImage(idx, 1)}
                             disabled={idx === form.images.length - 1}
-                            aria-label="تأخير الصورة"
+                            aria-label="Move down"
                             className="p-1 text-[#58655E] disabled:opacity-30"
                           >
                             <ArrowDown className="size-3.5" />
@@ -2503,7 +3021,7 @@ export function AdminDashboardClient({
                           <button
                             type="button"
                             onClick={() => removeImage(idx)}
-                            aria-label="حذف الصورة"
+                            aria-label={t.common.delete}
                             className="p-1 text-red-700"
                           >
                             <Trash2 className="size-3.5" />
@@ -2517,7 +3035,7 @@ export function AdminDashboardClient({
 
               <div className="flex flex-wrap items-center gap-6 text-xs font-medium text-[#202923]">
                 <label className="flex items-center gap-2">
-                  <span>الحالة:</span>
+                  <span>{t.admin.form.status}:</span>
                   <select
                     value={form.status}
                     onChange={(e) =>
@@ -2528,9 +3046,9 @@ export function AdminDashboardClient({
                     }
                     className="rounded-lg border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-1.5"
                   >
-                    {(Object.keys(STATUS_AR) as PropertyStatus[]).map((st) => (
+                    {PROPERTY_STATUS_KEYS.map((st) => (
                       <option key={st} value={st}>
-                        {STATUS_AR[st]}
+                        {t.statuses[st]}
                       </option>
                     ))}
                   </select>
@@ -2544,7 +3062,7 @@ export function AdminDashboardClient({
                       setForm({ ...form, featured: e.target.checked })
                     }
                   />
-                  <span>عقار مميز</span>
+                  <span>{t.admin.form.featuredCheckbox}</span>
                 </label>
 
                 <label className="inline-flex items-center gap-2">
@@ -2555,7 +3073,7 @@ export function AdminDashboardClient({
                       setForm({ ...form, verified: e.target.checked })
                     }
                   />
-                  <span>معطيات موثقة</span>
+                  <span>{t.admin.form.verifiedCheckbox}</span>
                 </label>
 
                 <label className="inline-flex items-center gap-2">
@@ -2566,7 +3084,7 @@ export function AdminDashboardClient({
                       setForm({ ...form, is_demo: e.target.checked })
                     }
                   />
-                  <span>عقار تجريبي</span>
+                  <span>{t.admin.form.demoCheckbox}</span>
                 </label>
               </div>
 
@@ -2585,14 +3103,18 @@ export function AdminDashboardClient({
                   onClick={() => setFormOpen(false)}
                   className="rounded-xl border border-[#E2DDD0] px-5 py-2.5 text-xs font-medium text-[#58655E]"
                 >
-                  إلغاء
+                  {t.admin.form.cancel}
                 </button>
                 <button
                   type="submit"
                   disabled={savingProperty}
                   className="rounded-xl bg-[#123D32] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#0C2D26] disabled:opacity-60"
                 >
-                  {savingProperty ? 'جاري الحفظ...' : 'حفظ العقار'}
+                  {savingProperty
+                    ? t.common.saving
+                    : form.id
+                      ? t.admin.form.saveChanges
+                      : t.admin.form.createProperty}
                 </button>
               </div>
             </form>
@@ -2612,14 +3134,13 @@ export function AdminDashboardClient({
               id="confirm-delete-title"
               className="text-lg font-bold text-[#123D32]"
             >
-              تأكيد حذف العقار
+              {t.common.delete}
             </h3>
             <p className="text-sm text-[#58655E] leading-6">
-              هل أنت متأكد من رغبتك في حذف العقار{' '}
+              {t.admin.messages.deleteConfirmPrompt}{' '}
               <strong className="text-[#202923]">
-                &ldquo;{deleteCandidate.title}&rdquo;
+                &ldquo;{getLocalizedProperty(deleteCandidate, locale, catalog).title}&rdquo;
               </strong>
-              ؟ لا يمكن التراجع عن هذا الإجراء.
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -2628,7 +3149,7 @@ export function AdminDashboardClient({
                 onClick={() => setDeleteCandidate(null)}
                 className="rounded-xl border border-[#E2DDD0] px-4 py-2 text-xs font-medium text-[#58655E]"
               >
-                إلغاء
+                {t.common.cancel}
               </button>
               <button
                 type="button"
@@ -2636,7 +3157,7 @@ export function AdminDashboardClient({
                 onClick={() => void confirmDeleteProperty()}
                 className="rounded-xl bg-red-700 px-5 py-2 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
               >
-                {deletingProperty ? 'جاري الحذف...' : 'نعم، احذف العقار'}
+                {deletingProperty ? t.common.deleting : t.common.delete}
               </button>
             </div>
           </div>
@@ -2655,14 +3176,13 @@ export function AdminDashboardClient({
               id="confirm-delete-inquiry-title"
               className="text-lg font-bold text-[#123D32]"
             >
-              تأكيد حذف الطلب
+              {t.common.delete}
             </h3>
             <p className="text-sm text-[#58655E] leading-6">
-              هل أنت متأكد من رغبتك في حذف طلب{' '}
+              {t.admin.messages.deleteConfirmPrompt}{' '}
               <strong className="text-[#202923]">
                 {deleteInquiryCandidate.customer_name}
               </strong>
-              ؟ لا يمكن التراجع عن هذا الإجراء.
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -2671,7 +3191,7 @@ export function AdminDashboardClient({
                 onClick={() => setDeleteInquiryCandidate(null)}
                 className="rounded-xl border border-[#E2DDD0] px-4 py-2 text-xs font-medium text-[#58655E]"
               >
-                إلغاء
+                {t.common.cancel}
               </button>
               <button
                 type="button"
@@ -2679,7 +3199,7 @@ export function AdminDashboardClient({
                 onClick={() => void confirmDeleteInquiry()}
                 className="rounded-xl bg-red-700 px-5 py-2 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
               >
-                {deletingInquiry ? 'جاري الحذف...' : 'نعم، احذف الطلب'}
+                {deletingInquiry ? t.common.deleting : t.common.delete}
               </button>
             </div>
           </div>

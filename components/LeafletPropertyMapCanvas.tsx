@@ -10,36 +10,53 @@ import {
   MOROCCO_DEFAULT_CENTER,
   MOROCCO_DEFAULT_ZOOM,
 } from '@/lib/geo'
+import {
+  getDictionary,
+  getLocaleDirection,
+  localizePath,
+  type TranslationDictionary,
+} from '@/lib/i18n'
+import { resolveTransactionBadgeLabel } from '@/lib/i18n-content'
 import { formatPropertyPrice } from '@/lib/morocco'
-import type { MapPropertyMarker } from '@/lib/types'
+import type {
+  Locale,
+  MapPropertyMarker,
+  TransactionTypeOption,
+} from '@/lib/types'
 
 interface LeafletPropertyMapCanvasProps {
   items: MapPropertyMarker[]
   selectedId: string | null
+  locale?: Locale
+  transactionTypes?: TransactionTypeOption[]
   onSelectProperty: (id: string) => void
   onNavigateSlug: (slug: string) => void
 }
 
-function formatCompactPriceLabel(price: number): string {
-  if (!Number.isFinite(price) || price <= 0) return 'عند الطلب'
+function formatCompactPriceLabel(
+  price: number,
+  t: TranslationDictionary,
+): string {
+  if (!Number.isFinite(price) || price <= 0) return t.map.compactOnRequest
   if (price >= 1_000_000) {
     const millions = price / 1_000_000
     const formatted = Number.isInteger(millions)
       ? String(millions)
       : millions.toFixed(2).replace(/\.?0+$/, '')
-    return `${formatted} م.د`
+    return `${formatted} ${t.map.compactMillion}`
   }
   if (price >= 1_000) {
-    return `${Math.round(price / 1_000)} ألف`
+    return `${Math.round(price / 1_000)} ${t.map.compactThousand}`
   }
-  return `${Math.round(price)} د.م`
+  return `${Math.round(price)} ${t.map.compactCurrency}`
 }
 
 function createPropertyDivIcon(
   item: MapPropertyMarker,
   isSelected: boolean,
+  t: TranslationDictionary,
 ): L.DivIcon {
-  const label = formatCompactPriceLabel(item.price)
+  const label = formatCompactPriceLabel(item.price, t)
   const el = document.createElement('div')
   el.className = `nfas-marker-pin${isSelected ? ' is-selected' : ''}`
   el.textContent = label
@@ -54,11 +71,14 @@ function createPropertyDivIcon(
 
 function buildPopupElement(
   item: MapPropertyMarker,
+  locale: Locale,
+  t: TranslationDictionary,
+  transactionTypes: TransactionTypeOption[],
   onNavigateSlug: (slug: string) => void,
 ): HTMLElement {
   const root = document.createElement('div')
   root.className = 'bg-white text-[#202923] overflow-hidden'
-  root.dir = 'rtl'
+  root.dir = getLocaleDirection(locale)
 
   const mediaWrap = document.createElement('div')
   mediaWrap.className = 'relative h-36 w-full bg-[#ECE8DD] overflow-hidden'
@@ -76,18 +96,23 @@ function buildPopupElement(
   mediaWrap.appendChild(img)
 
   const badge = document.createElement('span')
-  badge.className =
-    'absolute top-2.5 right-2.5 rounded-md bg-[#123D32]/90 px-2 py-0.5 text-[11px] font-bold text-white'
+  badge.className = `absolute top-2.5 ${
+    locale === 'ar' ? 'right-2.5' : 'left-2.5'
+  } rounded-md bg-[#123D32]/90 px-2 py-0.5 text-[11px] font-bold text-white`
   badge.textContent =
     item.status === 'sold'
-      ? 'تم البيع'
+      ? t.statuses.sold
       : item.status === 'rented'
-        ? 'تم الكراء'
+        ? t.statuses.rented
         : item.status === 'unavailable'
-          ? 'غير متاح'
-          : item.transaction_type === 'rent'
-            ? 'للكراء'
-            : 'للبيع'
+          ? t.statuses.unavailable
+          : resolveTransactionBadgeLabel(
+              item.transaction_type,
+              item.transaction_type_code,
+              transactionTypes,
+              locale,
+              t.transactions,
+            )
   mediaWrap.appendChild(badge)
   root.appendChild(mediaWrap)
 
@@ -96,7 +121,7 @@ function buildPopupElement(
 
   const typeMeta = document.createElement('p')
   typeMeta.className = 'text-[11px] font-medium text-[#58655E]'
-  typeMeta.textContent = `${item.property_type} · ${item.surface_area} م²`
+  typeMeta.textContent = `${item.property_type} · ${item.surface_area} ${t.common.sqm}`
   body.appendChild(typeMeta)
 
   const titleEl = document.createElement('h3')
@@ -113,15 +138,19 @@ function buildPopupElement(
 
   const priceEl = document.createElement('p')
   priceEl.className = 'text-base font-extrabold tabular-nums text-[#123D32]'
-  priceEl.textContent = formatPropertyPrice(item.price, item.transaction_type)
+  priceEl.textContent = formatPropertyPrice(
+    item.price,
+    item.transaction_type,
+    locale,
+  )
   body.appendChild(priceEl)
 
   const cta = document.createElement('a')
-  cta.href = `/properties/${encodeURIComponent(item.slug)}`
+  cta.href = localizePath(`/properties/${encodeURIComponent(item.slug)}`, locale)
   cta.className =
     'mt-1 flex w-full items-center justify-center rounded-lg bg-[#123D32] px-3 py-2 text-xs font-bold text-white hover:bg-[#0C2D26] transition-colors'
   cta.style.color = '#FFFFFF'
-  cta.textContent = 'عرض تفاصيل العقار'
+  cta.textContent = t.map.popupViewDetails
   cta.addEventListener('click', (e) => {
     e.preventDefault()
     onNavigateSlug(item.slug)
@@ -135,12 +164,18 @@ function buildPopupElement(
 function MapInteractionController({
   items,
   selectedId,
+  locale,
+  t,
+  transactionTypes,
   onSelectProperty,
   onNavigateSlug,
   registerFitAll,
 }: {
   items: MapPropertyMarker[]
   selectedId: string | null
+  locale: Locale
+  t: TranslationDictionary
+  transactionTypes: TransactionTypeOption[]
   onSelectProperty: (id: string) => void
   onNavigateSlug: (slug: string) => void
   registerFitAll: (fn: () => void) => void
@@ -197,14 +232,14 @@ function MapInteractionController({
       map.invalidateSize({ animate: false })
     })
     ro.observe(container)
-    const t = setTimeout(() => map.invalidateSize({ animate: false }), 150)
+    const timer = setTimeout(() => map.invalidateSize({ animate: false }), 150)
     return () => {
-      clearTimeout(t)
+      clearTimeout(timer)
       ro.disconnect()
     }
   }, [map])
 
-  // Rebuild clustered markers when property dataset changes
+  // Rebuild clustered markers when property dataset or locale changes
   useEffect(() => {
     if (layerGroupRef.current) {
       map.removeLayer(layerGroupRef.current)
@@ -236,13 +271,16 @@ function MapInteractionController({
 
     for (const item of items) {
       const marker = L.marker([item.latitude, item.longitude], {
-        icon: createPropertyDivIcon(item, item.id === selectedIdRef.current),
+        icon: createPropertyDivIcon(item, item.id === selectedIdRef.current, t),
         title: item.title,
         alt: item.title,
       })
 
       marker.bindPopup(
-        () => buildPopupElement(item, (slug) => onNavigateRef.current(slug)),
+        () =>
+          buildPopupElement(item, locale, t, transactionTypes, (slug) =>
+            onNavigateRef.current(slug),
+          ),
         {
           className: 'nfas-leaflet-popup',
           maxWidth: 280,
@@ -273,14 +311,14 @@ function MapInteractionController({
       }
       layerGroup.clearLayers()
     }
-  }, [items, map, fitBoundsToItems])
+  }, [items, map, fitBoundsToItems, locale, t, transactionTypes])
 
   // Highlight selected marker & open its popup without tearing down clusters
   useEffect(() => {
     markersByIdRef.current.forEach((marker, id) => {
       const item = itemsByIdRef.current.get(id)
       if (!item) return
-      marker.setIcon(createPropertyDivIcon(item, id === selectedId))
+      marker.setIcon(createPropertyDivIcon(item, id === selectedId, t))
       marker.setZIndexOffset(id === selectedId ? 1000 : 0)
     })
 
@@ -302,7 +340,7 @@ function MapInteractionController({
         targetMarker.openPopup()
       }
     }
-  }, [selectedId, map])
+  }, [selectedId, map, t])
 
   return null
 }
@@ -310,11 +348,14 @@ function MapInteractionController({
 export function LeafletPropertyMapCanvas({
   items,
   selectedId,
+  locale = 'ar',
+  transactionTypes = [],
   onSelectProperty,
   onNavigateSlug,
 }: LeafletPropertyMapCanvasProps) {
   const fitAllFnRef = useRef<(() => void) | null>(null)
   const [tileIssue, setTileIssue] = useState(false)
+  const t = useMemo(() => getDictionary(locale), [locale])
 
   const registerFitAll = useCallback((fn: () => void) => {
     fitAllFnRef.current = fn
@@ -342,7 +383,7 @@ export function LeafletPropertyMapCanvas({
         scrollWheelZoom={false}
         zoomControl={false}
         className="nfas-leaflet-map h-full w-full"
-        aria-label="خريطة العقارات التفاعلية في المغرب"
+        aria-label={t.map.mapAria}
       >
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -353,10 +394,13 @@ export function LeafletPropertyMapCanvas({
             tileload: () => setTileIssue(false),
           }}
         />
-        <ZoomControl position="bottomleft" />
+        <ZoomControl position={locale === 'ar' ? 'bottomleft' : 'bottomright'} />
         <MapInteractionController
           items={validItems}
           selectedId={selectedId}
+          locale={locale}
+          t={t}
+          transactionTypes={transactionTypes}
           onSelectProperty={onSelectProperty}
           onNavigateSlug={onNavigateSlug}
           registerFitAll={registerFitAll}
@@ -366,9 +410,9 @@ export function LeafletPropertyMapCanvas({
       {tileIssue && (
         <div
           role="status"
-          className="absolute bottom-3 right-3 z-20 rounded-lg bg-[#0C2D26]/90 px-3 py-1.5 text-[11px] font-medium text-white shadow-md"
+          className="absolute bottom-3 start-3 z-20 rounded-lg bg-[#0C2D26]/90 px-3 py-1.5 text-[11px] font-medium text-white shadow-md"
         >
-          تعذر تحميل خريطة الخلفية حالياً، لكن مواقع العقارات التفاعلية متاحة.
+          {t.map.tileIssue}
         </div>
       )}
 
@@ -376,11 +420,11 @@ export function LeafletPropertyMapCanvas({
         <button
           type="button"
           onClick={() => fitAllFnRef.current?.()}
-          aria-label="إظهار جميع العقارات على الخريطة"
-          className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-lg bg-white/95 border border-[#E2DDD0] px-3 py-2 text-xs font-bold text-[#123D32] shadow-md hover:bg-[#F7F5EF] transition-colors"
+          aria-label={t.map.fitAllAria}
+          className="absolute top-3 end-3 z-20 inline-flex items-center gap-1.5 rounded-lg bg-white/95 border border-[#E2DDD0] px-3 py-2 text-xs font-bold text-[#123D32] shadow-md hover:bg-[#F7F5EF] transition-colors"
         >
           <Maximize2 className="size-3.5 text-[#C6A052]" />
-          <span>إظهار الكل</span>
+          <span>{t.map.fitAllLabel}</span>
         </button>
       )}
     </div>
