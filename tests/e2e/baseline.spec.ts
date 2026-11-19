@@ -130,12 +130,24 @@ test.describe('NFAS IMMO — Phase 0 Baseline Regression Suite', () => {
     const initialCount = await cards.count()
     expect(initialCount).toBeGreaterThanOrEqual(3)
 
-    // Filter by city = المنصورية and submit
-    const citySelect = page.locator('form select').nth(2)
-    await citySelect.selectOption('المنصورية')
+    // Filter via deterministic 4-level cascade: Region -> Province -> City (المنصورية) and submit
+    const regionSelect = page.locator('form select[data-location-level="region"]')
+    const provinceSelect = page.locator('form select[data-location-level="province"]')
+    const citySelect = page.locator('form select[data-location-level="city"]')
+
+    await expect(provinceSelect).toBeDisabled()
+    await expect(citySelect).toBeDisabled()
+
+    await regionSelect.selectOption('loc-reg-06')
+    await expect(provinceSelect).toBeEnabled()
+    await provinceSelect.selectOption('loc-prov-benslimane')
+    await expect(citySelect).toBeEnabled()
+    await citySelect.selectOption('loc-city-mansouria')
+
     await page.getByRole('button', { name: 'بحث عن العقارات' }).click()
 
     await expect(page).toHaveURL(/city=/)
+    await expect(page).toHaveURL(/cityId=loc-city-mansouria/)
     await expect(cards.first()).toContainText('المنصورية')
 
     // Reset filters restores listings

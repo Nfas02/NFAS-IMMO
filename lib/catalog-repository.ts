@@ -72,10 +72,40 @@ function isMissingColumnError(error: { code?: string; message?: string } | null)
 
 function hydrateStoreCatalog(store: RawLocalStore): StoreCatalogSection {
   const defaults = buildDefaultCatalog('local-demo')
-  const rawLocations =
-    Array.isArray(store.catalog?.locations) && store.catalog.locations.length > 0
-      ? store.catalog.locations
-      : defaults.locations
+
+  const existingLocations = Array.isArray(store.catalog?.locations)
+    ? store.catalog.locations
+    : []
+  const mergedLocations: LocationNode[] = existingLocations.map((loc) => ({
+    ...loc,
+    name_en:
+      loc.name_en ||
+      (loc.code ? DEFAULT_LOCATION_EN_BY_CODE[loc.code] : undefined) ||
+      '',
+  }))
+
+  const knownLocIds = new Set(mergedLocations.map((l) => l.id))
+  const knownLocCodes = new Set(
+    mergedLocations.map((l) => l.code).filter(Boolean),
+  )
+  const knownLocSlugs = new Set(
+    mergedLocations.map((l) => l.slug).filter(Boolean),
+  )
+
+  for (const defLoc of defaults.locations) {
+    if (
+      knownLocIds.has(defLoc.id) ||
+      (defLoc.code && knownLocCodes.has(defLoc.code)) ||
+      (defLoc.slug && knownLocSlugs.has(defLoc.slug))
+    ) {
+      continue
+    }
+    mergedLocations.push({ ...defLoc })
+    knownLocIds.add(defLoc.id)
+    if (defLoc.code) knownLocCodes.add(defLoc.code)
+    if (defLoc.slug) knownLocSlugs.add(defLoc.slug)
+  }
+
   const rawTypes =
     Array.isArray(store.catalog?.propertyTypes) &&
     store.catalog.propertyTypes.length > 0
@@ -93,13 +123,7 @@ function hydrateStoreCatalog(store: RawLocalStore): StoreCatalogSection {
       : defaults.transactionTypes
 
   return {
-    locations: rawLocations.map((loc) => ({
-      ...loc,
-      name_en:
-        loc.name_en ||
-        (loc.code ? DEFAULT_LOCATION_EN_BY_CODE[loc.code] : undefined) ||
-        '',
-    })),
+    locations: mergedLocations,
     propertyTypes: rawTypes.map((pt) => ({
       ...pt,
       name_en: pt.name_en || DEFAULT_PROPERTY_TYPE_EN_BY_CODE[pt.code] || '',

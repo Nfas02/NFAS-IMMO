@@ -1,5 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { getApiMessages } from '@/lib/api-messages'
+import { buildDefaultCatalog } from '@/lib/catalog-defaults'
+import { getPublicCatalog } from '@/lib/catalog-repository'
 import { getApiRequestLocale } from '@/lib/i18n-server'
 import { createInquiry } from '@/lib/repository'
 import {
@@ -29,7 +31,10 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = (await request.json()) as Record<string, unknown>
-    const validated = validateInquiryPayload(body, locale)
+    const catalog = await getPublicCatalog().catch(() =>
+      buildDefaultCatalog('local-demo'),
+    )
+    const validated = validateInquiryPayload(body, locale, catalog.locations)
     if ('error' in validated) {
       return NextResponse.json({ error: validated.error }, { status: 400 })
     }

@@ -334,6 +334,10 @@ export interface Inquiry {
   inquiry_type: InquiryType
   status: InquiryStatus
   property_type?: string
+  region_id?: string | null
+  province_id?: string | null
+  city_id?: string | null
+  neighborhood_id?: string | null
   city?: string
   neighborhood?: string
   surface_area?: number | null

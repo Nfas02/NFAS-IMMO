@@ -19,7 +19,9 @@ export interface FilterValues {
   type: string
   regionId?: string
   provinceId?: string
+  cityId?: string
   city: string
+  neighborhoodId?: string
   neighborhood: string
   transaction: string
   minPrice: string
@@ -34,7 +36,9 @@ export const EMPTY_FILTER_VALUES: FilterValues = {
   type: '',
   regionId: '',
   provinceId: '',
+  cityId: '',
   city: '',
+  neighborhoodId: '',
   neighborhood: '',
   transaction: '',
   minPrice: '',
@@ -67,41 +71,140 @@ export function SearchFilterBar({
     [catalog.locations],
   )
   const provinces = useMemo(
-    () => getFilteredProvinces(catalog.locations, values.regionId || null),
+    () =>
+      getFilteredProvinces(catalog.locations, values.regionId || null, {
+        requireParent: true,
+      }),
     [catalog.locations, values.regionId],
   )
   const cities = useMemo(
     () =>
-      getFilteredCities(catalog.locations, {
-        regionId: values.regionId || null,
-        provinceId: values.provinceId || null,
-      }),
+      getFilteredCities(
+        catalog.locations,
+        {
+          regionId: values.regionId || null,
+          provinceId: values.provinceId || null,
+          requireParent: true,
+        },
+      ),
     [catalog.locations, values.regionId, values.provinceId],
   )
+
+  const selectedCityNode = useMemo(() => {
+    if (values.cityId) {
+      return cities.find((c) => c.id === values.cityId) || null
+    }
+    if (values.city) {
+      const clean = values.city.trim().toLowerCase()
+      return (
+        cities.find(
+          (c) =>
+            c.name_ar === values.city.trim() ||
+            c.name_fr.toLowerCase() === clean ||
+            (c.name_en || '').toLowerCase() === clean,
+        ) || null
+      )
+    }
+    return null
+  }, [cities, values.cityId, values.city])
+
   const neighborhoods = useMemo(
     () =>
       getFilteredNeighborhoods(catalog.locations, {
         regionId: values.regionId || null,
         provinceId: values.provinceId || null,
-        cityNameAr: values.city || null,
+        cityId: selectedCityNode?.id || values.cityId || null,
+        cityNameAr: selectedCityNode ? null : values.city || null,
+        requireParent: true,
       }),
-    [catalog.locations, values.regionId, values.provinceId, values.city],
+    [
+      catalog.locations,
+      values.regionId,
+      values.provinceId,
+      selectedCityNode,
+      values.cityId,
+      values.city,
+    ],
   )
+
+  const selectedNeighborhoodNode = useMemo(() => {
+    if (values.neighborhoodId) {
+      return neighborhoods.find((n) => n.id === values.neighborhoodId) || null
+    }
+    if (values.neighborhood) {
+      const clean = values.neighborhood.trim().toLowerCase()
+      return (
+        neighborhoods.find(
+          (n) =>
+            n.name_ar === values.neighborhood.trim() ||
+            n.name_fr.toLowerCase() === clean ||
+            (n.name_en || '').toLowerCase() === clean,
+        ) || null
+      )
+    }
+    return null
+  }, [neighborhoods, values.neighborhoodId, values.neighborhood])
 
   const updateField = (key: keyof FilterValues, val: string) => {
     const next: FilterValues = { ...values, [key]: val }
     if (key === 'regionId') {
       next.provinceId = ''
+      next.cityId = ''
       next.city = ''
+      next.neighborhoodId = ''
       next.neighborhood = ''
     } else if (key === 'provinceId') {
+      next.cityId = ''
       next.city = ''
-      next.neighborhood = ''
-    } else if (key === 'city') {
+      next.neighborhoodId = ''
       next.neighborhood = ''
     }
     onChange(next)
   }
+
+  const handleCitySelect = (cityId: string) => {
+    if (!cityId) {
+      onChange({
+        ...values,
+        cityId: '',
+        city: '',
+        neighborhoodId: '',
+        neighborhood: '',
+      })
+      return
+    }
+    const chosen = cities.find((c) => c.id === cityId)
+    onChange({
+      ...values,
+      cityId,
+      city: chosen ? chosen.name_ar : '',
+      neighborhoodId: '',
+      neighborhood: '',
+    })
+  }
+
+  const handleNeighborhoodSelect = (neighborhoodId: string) => {
+    if (!neighborhoodId) {
+      onChange({
+        ...values,
+        neighborhoodId: '',
+        neighborhood: '',
+      })
+      return
+    }
+    const chosen = neighborhoods.find((n) => n.id === neighborhoodId)
+    onChange({
+      ...values,
+      neighborhoodId,
+      neighborhood: chosen ? chosen.name_ar : '',
+    })
+  }
+
+  const provinceDisabled = !values.regionId || provinces.length === 0
+  const cityDisabled =
+    (!values.provinceId && cities.length === 0) || cities.length === 0
+  const neighborhoodDisabled =
+    (!selectedCityNode && !values.cityId) || neighborhoods.length === 0
 
   return (
     <form
@@ -111,7 +214,7 @@ export function SearchFilterBar({
       }}
       className="rounded-2xl bg-white border border-[#E2DDD0] p-4 sm:p-5 text-[#202923] shadow-lg"
     >
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 md:grid-cols-3">
         <label className="flex flex-col gap-1 rounded-xl bg-[#F7F5EF] px-3.5 py-2.5 text-xs text-[#58655E]">
           <span>{t.search.searchAria}</span>
           <input
@@ -154,17 +257,71 @@ export function SearchFilterBar({
             ))}
           </select>
         </label>
+      </div>
+
+      {/* Deterministic 4-level Moroccan Location Cascade: Region -> Province -> City -> Neighborhood */}
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="flex flex-col gap-1 rounded-xl bg-[#F7F5EF] px-3.5 py-2.5 text-xs text-[#58655E]">
+          <span>{t.search.regionLabel}</span>
+          <select
+            data-location-level="region"
+            value={values.regionId || ''}
+            onChange={(e) => updateField('regionId', e.target.value)}
+            className="bg-transparent text-sm font-medium text-[#202923] outline-none"
+          >
+            <option value="">{t.search.allRegions}</option>
+            {regions.map((reg) => (
+              <option key={reg.id} value={reg.id}>
+                {getLocalizedLocationName(reg, locale)}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex flex-col gap-1 rounded-xl bg-[#F7F5EF] px-3.5 py-2.5 text-xs text-[#58655E]">
+          <span>{t.search.provinceLabel}</span>
+          <select
+            data-location-level="province"
+            value={values.provinceId || ''}
+            disabled={provinceDisabled}
+            onChange={(e) => updateField('provinceId', e.target.value)}
+            className="bg-transparent text-sm font-medium text-[#202923] outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <option value="">
+              {!values.regionId
+                ? t.search.selectRegionFirst
+                : provinces.length === 0
+                  ? t.search.noProvinces
+                  : t.search.allProvinces}
+            </option>
+            {provinces.map((prov) => (
+              <option key={prov.id} value={prov.id}>
+                {getLocalizedLocationName(prov, locale)}
+              </option>
+            ))}
+          </select>
+        </label>
 
         <label className="flex flex-col gap-1 rounded-xl bg-[#F7F5EF] px-3.5 py-2.5 text-xs text-[#58655E]">
           <span>{t.search.cityLabel}</span>
           <select
-            value={values.city}
-            onChange={(e) => updateField('city', e.target.value)}
-            className="bg-transparent text-sm font-medium text-[#202923] outline-none"
+            data-location-level="city"
+            value={selectedCityNode?.id || values.cityId || ''}
+            disabled={cityDisabled}
+            onChange={(e) => handleCitySelect(e.target.value)}
+            className="bg-transparent text-sm font-medium text-[#202923] outline-none disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <option value="">{t.search.allCities}</option>
+            <option value="">
+              {!values.regionId
+                ? t.search.selectRegionFirst
+                : !values.provinceId && cities.length === 0
+                  ? t.search.selectProvinceFirst
+                  : cities.length === 0
+                    ? t.search.noCities
+                    : t.search.allCities}
+            </option>
             {cities.map((city) => (
-              <option key={city.id} value={city.name_ar}>
+              <option key={city.id} value={city.id}>
                 {getLocalizedLocationName(city, locale)}
               </option>
             ))}
@@ -174,13 +331,21 @@ export function SearchFilterBar({
         <label className="flex flex-col gap-1 rounded-xl bg-[#F7F5EF] px-3.5 py-2.5 text-xs text-[#58655E]">
           <span>{t.search.neighborhoodLabel}</span>
           <select
-            value={values.neighborhood}
-            onChange={(e) => updateField('neighborhood', e.target.value)}
-            className="bg-transparent text-sm font-medium text-[#202923] outline-none"
+            data-location-level="neighborhood"
+            value={selectedNeighborhoodNode?.id || values.neighborhoodId || ''}
+            disabled={neighborhoodDisabled}
+            onChange={(e) => handleNeighborhoodSelect(e.target.value)}
+            className="bg-transparent text-sm font-medium text-[#202923] outline-none disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <option value="">{t.search.allNeighborhoods}</option>
+            <option value="">
+              {!selectedCityNode && !values.cityId
+                ? t.search.selectCityFirst
+                : neighborhoods.length === 0
+                  ? t.search.noNeighborhoods
+                  : t.search.allNeighborhoods}
+            </option>
             {neighborhoods.map((n) => (
-              <option key={n.id} value={n.name_ar}>
+              <option key={n.id} value={n.id}>
                 {getLocalizedLocationName(n, locale)}
               </option>
             ))}
@@ -190,40 +355,6 @@ export function SearchFilterBar({
 
       {showAdvanced && (
         <div className="mt-3 pt-3 border-t border-[#ECE8DD] space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 rounded-xl bg-[#F7F5EF] px-3.5 py-2.5 text-xs text-[#58655E]">
-              <span>{t.search.regionLabel}</span>
-              <select
-                value={values.regionId || ''}
-                onChange={(e) => updateField('regionId', e.target.value)}
-                className="bg-transparent text-sm font-medium text-[#202923] outline-none"
-              >
-                <option value="">{t.search.allRegions}</option>
-                {regions.map((reg) => (
-                  <option key={reg.id} value={reg.id}>
-                    {getLocalizedLocationName(reg, locale)}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-1 rounded-xl bg-[#F7F5EF] px-3.5 py-2.5 text-xs text-[#58655E]">
-              <span>{t.search.provinceLabel}</span>
-              <select
-                value={values.provinceId || ''}
-                onChange={(e) => updateField('provinceId', e.target.value)}
-                className="bg-transparent text-sm font-medium text-[#202923] outline-none"
-              >
-                <option value="">{t.search.allProvinces}</option>
-                {provinces.map((prov) => (
-                  <option key={prov.id} value={prov.id}>
-                    {getLocalizedLocationName(prov, locale)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <label className="flex flex-col gap-1 rounded-xl bg-[#F7F5EF] px-3.5 py-2.5 text-xs text-[#58655E]">
               <span>{t.search.minPriceLabel}</span>

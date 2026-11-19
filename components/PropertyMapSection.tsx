@@ -22,7 +22,12 @@ import {
   RefreshCw,
   RotateCcw,
 } from 'lucide-react'
-import { getLocationsByType } from '@/lib/catalog-defaults'
+import {
+  getFilteredCities,
+  getFilteredNeighborhoods,
+  getFilteredProvinces,
+  getLocationsByType,
+} from '@/lib/catalog-defaults'
 import {
   getLocalizedLocationName,
   getLocalizedMapMarker,
@@ -49,7 +54,12 @@ interface MapCanvasProps {
 }
 
 interface MapFilterState {
+  regionId: string
+  provinceId: string
+  cityId: string
   city: string
+  neighborhoodId: string
+  neighborhood: string
   type: string
   transaction: string
   minPrice: string
@@ -57,7 +67,12 @@ interface MapFilterState {
 }
 
 const EMPTY_MAP_FILTERS: MapFilterState = {
+  regionId: '',
+  provinceId: '',
+  cityId: '',
   city: '',
+  neighborhoodId: '',
+  neighborhood: '',
   type: '',
   transaction: '',
   minPrice: '',
@@ -122,7 +137,12 @@ class MapRenderErrorBoundary extends Component<
 
 function buildMapQueryString(filters: MapFilterState): string {
   const params = new URLSearchParams()
+  if (filters.regionId) params.set('regionId', filters.regionId)
+  if (filters.provinceId) params.set('provinceId', filters.provinceId)
+  if (filters.cityId) params.set('cityId', filters.cityId)
   if (filters.city) params.set('city', filters.city)
+  if (filters.neighborhoodId) params.set('neighborhoodId', filters.neighborhoodId)
+  if (filters.neighborhood) params.set('neighborhood', filters.neighborhood)
   if (filters.type) params.set('type', filters.type)
   if (filters.transaction) params.set('transaction', filters.transaction)
   if (filters.minPrice.trim()) params.set('minPrice', filters.minPrice.trim())
@@ -145,9 +165,38 @@ export function PropertyMapSection({
 
   const propertiesPath = localizePath('/properties', locale)
 
-  const mapCities = useMemo(
-    () => getLocationsByType(catalog.locations, 'city_commune'),
+  const mapRegions = useMemo(
+    () => getLocationsByType(catalog.locations, 'region'),
     [catalog.locations],
+  )
+  const mapProvinces = useMemo(
+    () =>
+      getFilteredProvinces(catalog.locations, filters.regionId || null, {
+        requireParent: true,
+      }),
+    [catalog.locations, filters.regionId],
+  )
+  const mapCities = useMemo(
+    () =>
+      getFilteredCities(
+        catalog.locations,
+        {
+          regionId: filters.regionId || null,
+          provinceId: filters.provinceId || null,
+          requireParent: true,
+        },
+      ),
+    [catalog.locations, filters.regionId, filters.provinceId],
+  )
+  const mapNeighborhoods = useMemo(
+    () =>
+      getFilteredNeighborhoods(catalog.locations, {
+        regionId: filters.regionId || null,
+        provinceId: filters.provinceId || null,
+        cityId: filters.cityId || null,
+        requireParent: true,
+      }),
+    [catalog.locations, filters.regionId, filters.provinceId, filters.cityId],
   )
 
   const localizedItems = useMemo(
@@ -169,7 +218,12 @@ export function PropertyMapSection({
   const queryString = useMemo(() => buildMapQueryString(filters), [filters])
 
   const hasActiveFilters = Boolean(
-    filters.city ||
+    filters.regionId ||
+      filters.provinceId ||
+      filters.cityId ||
+      filters.city ||
+      filters.neighborhoodId ||
+      filters.neighborhood ||
       filters.type ||
       filters.transaction ||
       filters.minPrice.trim() ||
@@ -308,26 +362,142 @@ export function PropertyMapSection({
 
         {/* Synchronized Map Filter Bar */}
         <div className="rounded-2xl bg-[#F7F5EF] border border-[#E2DDD0] p-4 space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="flex flex-col gap-1 rounded-xl bg-white border border-[#E2DDD0] px-3.5 py-2 text-xs text-[#58655E]">
+              <span>{t.map.regionLabel}</span>
+              <select
+                aria-label={t.map.regionAria}
+                value={filters.regionId}
+                onChange={(e) =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    regionId: e.target.value,
+                    provinceId: '',
+                    cityId: '',
+                    city: '',
+                    neighborhoodId: '',
+                    neighborhood: '',
+                  }))
+                }
+                className="bg-transparent text-sm font-medium text-[#202923] outline-none"
+              >
+                <option value="">{t.map.allRegions}</option>
+                {mapRegions.map((reg) => (
+                  <option key={reg.id} value={reg.id}>
+                    {getLocalizedLocationName(reg, locale)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1 rounded-xl bg-white border border-[#E2DDD0] px-3.5 py-2 text-xs text-[#58655E]">
+              <span>{t.map.provinceLabel}</span>
+              <select
+                aria-label={t.map.provinceAria}
+                value={filters.provinceId}
+                disabled={!filters.regionId || mapProvinces.length === 0}
+                onChange={(e) =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    provinceId: e.target.value,
+                    cityId: '',
+                    city: '',
+                    neighborhoodId: '',
+                    neighborhood: '',
+                  }))
+                }
+                className="bg-transparent text-sm font-medium text-[#202923] outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <option value="">
+                  {!filters.regionId
+                    ? t.map.selectRegionFirst
+                    : mapProvinces.length === 0
+                      ? t.map.noProvinces
+                      : t.map.allProvinces}
+                </option>
+                {mapProvinces.map((prov) => (
+                  <option key={prov.id} value={prov.id}>
+                    {getLocalizedLocationName(prov, locale)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <label className="flex flex-col gap-1 rounded-xl bg-white border border-[#E2DDD0] px-3.5 py-2 text-xs text-[#58655E]">
               <span>{t.map.cityLabel}</span>
               <select
                 aria-label={t.map.cityAria}
-                value={filters.city}
-                onChange={(e) =>
-                  setFilters((prev) => ({ ...prev, city: e.target.value }))
+                value={filters.cityId}
+                disabled={
+                  (!filters.provinceId && mapCities.length === 0) ||
+                  mapCities.length === 0
                 }
-                className="bg-transparent text-sm font-medium text-[#202923] outline-none"
+                onChange={(e) => {
+                  const chosenId = e.target.value
+                  const chosenCity = mapCities.find((c) => c.id === chosenId)
+                  setFilters((prev) => ({
+                    ...prev,
+                    cityId: chosenId,
+                    city: chosenCity ? chosenCity.name_ar : '',
+                    neighborhoodId: '',
+                    neighborhood: '',
+                  }))
+                }}
+                className="bg-transparent text-sm font-medium text-[#202923] outline-none disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                <option value="">{t.map.allCities}</option>
+                <option value="">
+                  {!filters.regionId
+                    ? t.map.selectRegionFirst
+                    : !filters.provinceId && mapCities.length === 0
+                      ? t.map.selectProvinceFirst
+                      : mapCities.length === 0
+                        ? t.map.noCities
+                        : t.map.allCities}
+                </option>
                 {mapCities.map((city) => (
-                  <option key={city.id} value={city.name_ar}>
+                  <option key={city.id} value={city.id}>
                     {getLocalizedLocationName(city, locale)}
                   </option>
                 ))}
               </select>
             </label>
 
+            <label className="flex flex-col gap-1 rounded-xl bg-white border border-[#E2DDD0] px-3.5 py-2 text-xs text-[#58655E]">
+              <span>{t.map.neighborhoodLabel}</span>
+              <select
+                aria-label={t.map.neighborhoodAria}
+                value={filters.neighborhoodId}
+                disabled={!filters.cityId || mapNeighborhoods.length === 0}
+                onChange={(e) => {
+                  const chosenId = e.target.value
+                  const chosenNh = mapNeighborhoods.find(
+                    (n) => n.id === chosenId,
+                  )
+                  setFilters((prev) => ({
+                    ...prev,
+                    neighborhoodId: chosenId,
+                    neighborhood: chosenNh ? chosenNh.name_ar : '',
+                  }))
+                }}
+                className="bg-transparent text-sm font-medium text-[#202923] outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <option value="">
+                  {!filters.cityId
+                    ? t.map.selectCityFirst
+                    : mapNeighborhoods.length === 0
+                      ? t.map.noNeighborhoods
+                      : t.map.allNeighborhoods}
+                </option>
+                {mapNeighborhoods.map((nh) => (
+                  <option key={nh.id} value={nh.id}>
+                    {getLocalizedLocationName(nh, locale)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="flex flex-col gap-1 rounded-xl bg-white border border-[#E2DDD0] px-3.5 py-2 text-xs text-[#58655E]">
               <span>{t.map.typeLabel}</span>
               <select

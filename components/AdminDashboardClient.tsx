@@ -37,7 +37,8 @@ import {
   getFilteredNeighborhoods,
   getFilteredProvinces,
   getLocationsByType,
-  resolveLocationAncestry,
+  inspectAndRepairPropertyLocation,
+  resolveCityHierarchy,
 } from '@/lib/catalog-defaults'
 import {
   isAllowedMapUrl,
@@ -273,6 +274,7 @@ export function AdminDashboardClient({
   const [formOpen, setFormOpen] = useState(false)
   const [form, setForm] = useState<PropertyFormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
+  const [hierarchyWarning, setHierarchyWarning] = useState<string | null>(null)
   const [savingProperty, setSavingProperty] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const [uploadProgressText, setUploadProgressText] = useState('')
@@ -432,24 +434,33 @@ export function AdminDashboardClient({
     [catalog.locations],
   )
   const formProvinces = useMemo(
-    () => getFilteredProvinces(catalog.locations, form.region_id || null),
+    () =>
+      getFilteredProvinces(catalog.locations, form.region_id || null, {
+        requireParent: true,
+      }),
     [catalog.locations, form.region_id],
   )
   const formCities = useMemo(
     () =>
-      getFilteredCities(catalog.locations, {
-        regionId: form.region_id || null,
-        provinceId: form.province_id || null,
-      }),
+      getFilteredCities(
+        catalog.locations,
+        {
+          regionId: form.region_id || null,
+          provinceId: form.province_id || null,
+          requireParent: true,
+        },
+      ),
     [catalog.locations, form.region_id, form.province_id],
   )
   const formNeighborhoods = useMemo(
     () =>
       getFilteredNeighborhoods(catalog.locations, {
+        regionId: form.region_id || null,
+        provinceId: form.province_id || null,
         cityId: form.city_id || null,
-        cityNameAr: form.city_id ? null : form.city || null,
+        requireParent: true,
       }),
-    [catalog.locations, form.city_id, form.city],
+    [catalog.locations, form.region_id, form.province_id, form.city_id],
   )
 
   const selectedCityCenter = useMemo(
@@ -490,55 +501,27 @@ export function AdminDashboardClient({
     )
   }
 
-  function resolveCityHierarchy(cityName: string, existingCityId?: string | null) {
-    const clean = cityName.trim().toLowerCase()
-    const matchedCity =
-      (existingCityId
-        ? catalog.locations.find(
-            (l) => l.id === existingCityId && l.location_type === 'city_commune',
-          )
-        : null) ||
-      catalog.locations.find(
-        (l) =>
-          l.location_type === 'city_commune' &&
-          (l.name_ar === cityName.trim() ||
-            l.name_fr.toLowerCase() === clean ||
-            (l.name_en || '').toLowerCase() === clean),
-      )
-    if (!matchedCity) {
-      return {
-        region_id: '',
-        province_id: '',
-        city_id: '',
-        cityNameAr: cityName,
-      }
-    }
-    const ancestry = resolveLocationAncestry(catalog.locations, matchedCity.id)
-    return {
-      region_id: ancestry.region_id || '',
-      province_id: ancestry.province_id || '',
-      city_id: matchedCity.id,
-      cityNameAr: matchedCity.name_ar,
-    }
-  }
-
   function openNewPropertyForm() {
     const defaultType = catalog.propertyTypes[0]
     const defaultCity = getLocationsByType(catalog.locations, 'city_commune')[0]
     const hierarchy = defaultCity
-      ? resolveCityHierarchy(defaultCity.name_ar, defaultCity.id)
-      : { region_id: '', province_id: '', city_id: '', cityNameAr: EMPTY_FORM.city }
+      ? resolveCityHierarchy(catalog.locations, {
+          cityId: defaultCity.id,
+          cityName: defaultCity.name_ar,
+        })
+      : { region_id: null, province_id: null, city_id: null, cityNode: null }
 
     setForm({
       ...EMPTY_FORM,
       property_type: defaultType?.name_ar || EMPTY_FORM.property_type,
       property_type_code: defaultType?.code || EMPTY_FORM.property_type_code,
-      city: defaultCity?.name_ar || hierarchy.cityNameAr,
-      region_id: hierarchy.region_id,
-      province_id: hierarchy.province_id,
-      city_id: hierarchy.city_id,
+      city: hierarchy.cityNode?.name_ar || defaultCity?.name_ar || EMPTY_FORM.city,
+      region_id: hierarchy.region_id || '',
+      province_id: hierarchy.province_id || '',
+      city_id: hierarchy.city_id || '',
     })
     setFormError(null)
+    setHierarchyWarning(null)
     resetLocationResolverState()
     setFormOpen(true)
   }
@@ -552,23 +535,21 @@ export function AdminDashboardClient({
         : 'sale'
     const txCode = txType === 'rent' ? 'long_term_rent' : 'sale'
     const matchedType = resolvePropertyTypeOption(inq.property_type)
-    const cityLabel = inq.city || 'بنسليمان'
-    const hierarchy = resolveCityHierarchy(cityLabel, null)
-    const matchedNh = inq.neighborhood
-      ? getFilteredNeighborhoods(catalog.locations, {
-          cityId: hierarchy.city_id || null,
-          cityNameAr: hierarchy.cityNameAr,
-        }).find(
-          (n) =>
-            n.name_ar === inq.neighborhood ||
-            n.name_fr.toLowerCase() === inq.neighborhood?.toLowerCase() ||
-            (n.name_en || '').toLowerCase() === inq.neighborhood?.toLowerCase(),
-        )
-      : null
+    const repairedLoc = inspectAndRepairPropertyLocation(catalog.locations, {
+      region_id: inq.region_id,
+      province_id: inq.province_id,
+      city_id: inq.city_id,
+      neighborhood_id: inq.neighborhood_id,
+      city: inq.city || 'بنسليمان',
+      neighborhood: inq.neighborhood || '',
+    })
+    setHierarchyWarning(
+      repairedLoc.hadConflict ? t.admin.form.hierarchyConflictNotice : null,
+    )
 
     const fallbackTitle = `${inq.property_type || 'عقار'} ${
       txType === 'rent' ? 'للكراء' : 'للبيع'
-    } في ${hierarchy.cityNameAr}${inq.neighborhood ? ` - ${inq.neighborhood}` : ''}`
+    } في ${repairedLoc.city}${repairedLoc.neighborhood ? ` - ${repairedLoc.neighborhood}` : ''}`
 
     const roomsMatch = inq.message.match(/(?:الغرف|Chambres|Bedrooms):\s*(\d+)/i)
     const bathsMatch = inq.message.match(/(?:الحمامات|Salles de bain|Bathrooms):\s*(\d+)/i)
@@ -590,15 +571,15 @@ export function AdminDashboardClient({
       transaction_type: txType,
       transaction_type_code: txCode,
       price: inq.asking_price ? String(inq.asking_price) : '',
-      region_id: hierarchy.region_id,
-      province_id: hierarchy.province_id,
-      city_id: hierarchy.city_id,
-      neighborhood_id: matchedNh?.id || '',
-      city: hierarchy.cityNameAr,
-      neighborhood: matchedNh?.name_ar || inq.neighborhood || '',
-      address: inq.neighborhood
-        ? `${matchedNh?.name_ar || inq.neighborhood}، ${hierarchy.cityNameAr}`
-        : hierarchy.cityNameAr,
+      region_id: repairedLoc.region_id,
+      province_id: repairedLoc.province_id,
+      city_id: repairedLoc.city_id,
+      neighborhood_id: repairedLoc.neighborhood_id,
+      city: repairedLoc.city,
+      neighborhood: repairedLoc.neighborhood,
+      address: repairedLoc.neighborhood
+        ? `${repairedLoc.neighborhood}، ${repairedLoc.city}`
+        : repairedLoc.city,
       location_visibility: 'exact',
       surface_area: inq.surface_area ? String(inq.surface_area) : '',
       bedrooms: roomsMatch ? roomsMatch[1] : '0',
@@ -617,27 +598,17 @@ export function AdminDashboardClient({
     const matchedType = resolvePropertyTypeOption(
       p.property_type_code || p.property_type,
     )
-    const hierarchy = resolveCityHierarchy(p.city, p.city_id)
-    const matchedNh =
-      (p.neighborhood_id
-        ? catalog.locations.find(
-            (l) =>
-              l.id === p.neighborhood_id &&
-              l.location_type === 'neighborhood' &&
-              (!hierarchy.city_id || l.parent_id === hierarchy.city_id),
-          )
-        : null) ||
-      (p.neighborhood
-        ? getFilteredNeighborhoods(catalog.locations, {
-            cityId: hierarchy.city_id || null,
-            cityNameAr: p.city,
-          }).find(
-            (n) =>
-              n.name_ar === p.neighborhood ||
-              n.name_fr.toLowerCase() === p.neighborhood.toLowerCase() ||
-              (n.name_en || '').toLowerCase() === p.neighborhood.toLowerCase(),
-          )
-        : null)
+    const repairedLoc = inspectAndRepairPropertyLocation(catalog.locations, {
+      region_id: p.region_id,
+      province_id: p.province_id,
+      city_id: p.city_id,
+      neighborhood_id: p.neighborhood_id,
+      city: p.city,
+      neighborhood: p.neighborhood,
+    })
+    setHierarchyWarning(
+      repairedLoc.hadConflict ? t.admin.form.hierarchyConflictNotice : null,
+    )
 
     const frTx = p.translations?.fr
     const enTx = p.translations?.en
@@ -665,12 +636,12 @@ export function AdminDashboardClient({
         p.transaction_type_code ||
         (p.transaction_type === 'rent' ? 'long_term_rent' : 'sale'),
       price: String(p.price),
-      region_id: hierarchy.region_id || p.region_id || '',
-      province_id: hierarchy.province_id || p.province_id || '',
-      city_id: hierarchy.city_id || p.city_id || '',
-      neighborhood_id: matchedNh?.id || '',
-      city: hierarchy.cityNameAr || p.city,
-      neighborhood: matchedNh?.name_ar || p.neighborhood,
+      region_id: repairedLoc.region_id,
+      province_id: repairedLoc.province_id,
+      city_id: repairedLoc.city_id,
+      neighborhood_id: repairedLoc.neighborhood_id,
+      city: repairedLoc.city,
+      neighborhood: repairedLoc.neighborhood,
       address: p.address,
       location_visibility: p.location_visibility || 'exact',
       surface_area: String(p.surface_area),
@@ -840,43 +811,35 @@ export function AdminDashboardClient({
         return
       }
       const sl = data.suggestedLocation
+      if (sl) {
+        setHierarchyWarning(null)
+      }
       setForm((prev) => {
-        const slHierarchy = sl?.city_id
-          ? resolveCityHierarchy(sl.city || '', sl.city_id)
-          : null
-        const nextCityId = sl?.city_id || prev.city_id
-        const cityChanged = Boolean(
-          (sl?.city_id && sl.city_id !== prev.city_id) ||
-            (sl?.city && !sl.city_id && sl.city !== prev.city),
-        )
+        if (!sl) {
+          return {
+            ...prev,
+            latitude: String(data.latitude),
+            longitude: String(data.longitude),
+          }
+        }
+        const resolved = inspectAndRepairPropertyLocation(catalog.locations, {
+          region_id: sl.region_id || null,
+          province_id: sl.province_id || null,
+          city_id: sl.city_id || null,
+          neighborhood_id: sl.neighborhood_id || null,
+          city: sl.city || '',
+          neighborhood: sl.neighborhood || '',
+        })
         return {
           ...prev,
           latitude: String(data.latitude),
           longitude: String(data.longitude),
-          ...(sl
-            ? {
-                region_id:
-                  sl.region_id ||
-                  slHierarchy?.region_id ||
-                  (cityChanged ? '' : prev.region_id),
-                province_id:
-                  sl.province_id ||
-                  slHierarchy?.province_id ||
-                  (cityChanged ? '' : prev.province_id),
-                city_id: sl.city_id ? nextCityId : cityChanged ? '' : prev.city_id,
-                city: sl.city || prev.city,
-                neighborhood_id: sl.neighborhood_id
-                  ? sl.neighborhood_id
-                  : cityChanged
-                    ? ''
-                    : prev.neighborhood_id,
-                neighborhood: sl.neighborhood
-                  ? sl.neighborhood
-                  : cityChanged
-                    ? ''
-                    : prev.neighborhood,
-              }
-            : {}),
+          region_id: resolved.region_id,
+          province_id: resolved.province_id,
+          city_id: resolved.city_id,
+          city: resolved.city,
+          neighborhood_id: resolved.neighborhood_id,
+          neighborhood: resolved.neighborhood,
         }
       })
       setLocationLinkStatus({
@@ -2511,11 +2474,21 @@ export function AdminDashboardClient({
                   </select>
                 </label>
 
+                {hierarchyWarning && (
+                  <p
+                    role="status"
+                    className="sm:col-span-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900"
+                  >
+                    {hierarchyWarning}
+                  </p>
+                )}
+
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
                   <span>{t.admin.form.region}</span>
                   <select
                     value={form.region_id}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      setHierarchyWarning(null)
                       setForm({
                         ...form,
                         region_id: e.target.value,
@@ -2525,7 +2498,7 @@ export function AdminDashboardClient({
                         neighborhood_id: '',
                         neighborhood: '',
                       })
-                    }
+                    }}
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
                   >
                     <option value="">{t.admin.form.chooseRegion}</option>
@@ -2540,8 +2513,10 @@ export function AdminDashboardClient({
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
                   <span>{t.admin.form.province}</span>
                   <select
+                    disabled={!form.region_id || formProvinces.length === 0}
                     value={form.province_id}
                     onChange={(e) => {
+                      setHierarchyWarning(null)
                       const provId = e.target.value
                       const prov = catalog.locations.find((l) => l.id === provId)
                       setForm({
@@ -2554,9 +2529,15 @@ export function AdminDashboardClient({
                         neighborhood: '',
                       })
                     }}
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923] disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <option value="">{t.admin.form.chooseProvince}</option>
+                    <option value="">
+                      {!form.region_id
+                        ? t.admin.form.selectRegionFirst
+                        : formProvinces.length === 0
+                          ? t.admin.form.noProvinces
+                          : t.admin.form.chooseProvince}
+                    </option>
                     {formProvinces.map((prov) => (
                       <option key={prov.id} value={prov.id}>
                         {getLocalizedLocationName(prov, locale)}
@@ -2569,8 +2550,13 @@ export function AdminDashboardClient({
                   <span>{t.admin.form.city}</span>
                   <select
                     required
+                    disabled={
+                      (!form.province_id && formCities.length === 0) ||
+                      formCities.length === 0
+                    }
                     value={form.city_id}
                     onChange={(e) => {
+                      setHierarchyWarning(null)
                       const selectedCityId = e.target.value
                       const matchedCity = formCities.find(
                         (c) => c.id === selectedCityId,
@@ -2586,22 +2572,33 @@ export function AdminDashboardClient({
                         return
                       }
                       const hierarchy = resolveCityHierarchy(
-                        matchedCity.name_ar,
-                        matchedCity.id,
+                        catalog.locations,
+                        {
+                          cityId: matchedCity.id,
+                          cityName: matchedCity.name_ar,
+                        },
                       )
                       setForm({
                         ...form,
                         city: matchedCity.name_ar,
                         city_id: matchedCity.id,
-                        province_id: hierarchy.province_id,
-                        region_id: hierarchy.region_id,
+                        province_id: hierarchy.province_id || form.province_id,
+                        region_id: hierarchy.region_id || form.region_id,
                         neighborhood: '',
                         neighborhood_id: '',
                       })
                     }}
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923]"
+                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923] disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <option value="">{t.admin.form.chooseCity}</option>
+                    <option value="">
+                      {!form.region_id
+                        ? t.admin.form.selectRegionFirst
+                        : !form.province_id && formCities.length === 0
+                          ? t.admin.form.selectProvinceFirst
+                          : formCities.length === 0
+                            ? t.admin.form.noCities
+                            : t.admin.form.chooseCity}
+                    </option>
                     {formCities.map((city) => (
                       <option key={city.id} value={city.id}>
                         {getLocalizedLocationName(city, locale)}
@@ -2612,36 +2609,67 @@ export function AdminDashboardClient({
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">
                   <span>{t.admin.form.neighborhood}</span>
-                  <input
-                    type="text"
-                    list="admin-form-neighborhoods"
-                    disabled={!form.city_id && !form.city}
-                    value={form.neighborhood}
-                    onChange={(e) => {
-                      const val = e.target.value
-                      const cleanVal = val.trim().toLowerCase()
-                      const matched = formNeighborhoods.find(
-                        (n) =>
-                          n.name_ar === val ||
-                          n.name_fr.toLowerCase() === cleanVal ||
-                          (n.name_en || '').toLowerCase() === cleanVal ||
-                          getLocalizedLocationName(n, locale).toLowerCase() ===
-                            cleanVal,
-                      )
-                      setForm({
-                        ...form,
-                        neighborhood: matched ? matched.name_ar : val,
-                        neighborhood_id: matched?.id || '',
-                      })
-                    }}
-                    placeholder={t.admin.form.neighborhoodPlaceholder}
-                    className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923] disabled:opacity-60"
-                  />
-                  <datalist id="admin-form-neighborhoods">
-                    {formNeighborhoods.map((nh) => (
-                      <option key={nh.id} value={getLocalizedLocationName(nh, locale)} />
-                    ))}
-                  </datalist>
+                  {(() => {
+                    const hasLegacyUnlistedNh = Boolean(
+                      form.neighborhood && !form.neighborhood_id,
+                    )
+                    const nhDisabled =
+                      !form.city_id ||
+                      (formNeighborhoods.length === 0 && !hasLegacyUnlistedNh)
+                    return (
+                      <select
+                        disabled={nhDisabled}
+                        value={
+                          form.neighborhood_id
+                            ? form.neighborhood_id
+                            : hasLegacyUnlistedNh
+                              ? '__legacy__'
+                              : ''
+                        }
+                        onChange={(e) => {
+                          setHierarchyWarning(null)
+                          const val = e.target.value
+                          if (val === '__legacy__') return
+                          if (!val) {
+                            setForm({
+                              ...form,
+                              neighborhood_id: '',
+                              neighborhood: '',
+                            })
+                            return
+                          }
+                          const matched = formNeighborhoods.find(
+                            (n) => n.id === val,
+                          )
+                          setForm({
+                            ...form,
+                            neighborhood_id: val,
+                            neighborhood: matched ? matched.name_ar : '',
+                          })
+                        }}
+                        className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-4 py-2.5 text-sm text-[#202923] disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <option value="">
+                          {!form.city_id
+                            ? t.admin.form.selectCityFirst
+                            : formNeighborhoods.length === 0
+                              ? t.admin.form.noNeighborhoods
+                              : t.admin.form.neighborhoodPlaceholder}
+                        </option>
+                        {hasLegacyUnlistedNh && (
+                          <option value="__legacy__">
+                            {t.admin.form.legacyNeighborhoodLabel}{' '}
+                            {form.neighborhood}
+                          </option>
+                        )}
+                        {formNeighborhoods.map((nh) => (
+                          <option key={nh.id} value={nh.id}>
+                            {getLocalizedLocationName(nh, locale)}
+                          </option>
+                        ))}
+                      </select>
+                    )
+                  })()}
                 </label>
 
                 <label className="space-y-1 text-xs font-medium text-[#58655E]">

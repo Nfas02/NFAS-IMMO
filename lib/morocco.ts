@@ -8,6 +8,7 @@ export const PROPERTY_TYPES = [
   'تجاري',
 ] as const
 
+/** @deprecated Use dynamic locations from /api/catalog and getFilteredCities() */
 export const MOROCCAN_CITIES = [
   'بنسليمان',
   'المنصورية',
@@ -17,6 +18,7 @@ export const MOROCCAN_CITIES = [
   'الرباط',
 ] as const
 
+/** @deprecated Use dynamic locations from /api/catalog and getFilteredNeighborhoods() */
 export const NEIGHBORHOODS_BY_CITY: Record<string, string[]> = {
   بنسليمان: ['وسط المدينة', 'حي الأمل', 'طريق الغابة', 'حي السلام'],
   المنصورية: ['شاطئ المنصورية', 'حي النخيل', 'الإقامات الساحلية', 'عين تكي'],
@@ -26,6 +28,7 @@ export const NEIGHBORHOODS_BY_CITY: Record<string, string[]> = {
   الرباط: ['أكدال', 'حي الرياض', 'السويسي', 'حسان'],
 }
 
+/** @deprecated Use dynamic locations from /api/catalog */
 export const ALL_NEIGHBORHOODS = Array.from(
   new Set(Object.values(NEIGHBORHOODS_BY_CITY).flat()),
 )

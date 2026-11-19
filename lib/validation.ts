@@ -1,3 +1,4 @@
+import { DEFAULT_LOCATIONS, canonicalizePropertyLocation } from './catalog-defaults'
 import { validatePropertySpecifications } from './specifications'
 import type {
   InquiryType,
@@ -211,6 +212,7 @@ const VALID_INQUIRY_TYPES: InquiryType[] = [
 export function validateInquiryPayload(
   body: Record<string, unknown>,
   locale: Locale = 'ar',
+  locations: LocationNode[] = DEFAULT_LOCATIONS,
 ) {
   const customer_name = sanitizeText(body.customer_name, 120)
   const phone = sanitizeText(body.phone, 40)
@@ -224,8 +226,12 @@ export function validateInquiryPayload(
     : 'general'
 
   const property_type = sanitizeText(body.property_type, 60)
-  const city = sanitizeText(body.city, 80)
-  const neighborhood = sanitizeText(body.neighborhood, 100)
+  const rawRegionId = sanitizeOptionalId(body.region_id)
+  const rawProvinceId = sanitizeOptionalId(body.province_id)
+  const rawCityId = sanitizeOptionalId(body.city_id)
+  const rawNeighborhoodId = sanitizeOptionalId(body.neighborhood_id)
+  const rawCity = sanitizeText(body.city, 80)
+  const rawNeighborhood = sanitizeText(body.neighborhood, 100)
   const rawArea = body.surface_area
   const surface_area =
     rawArea !== undefined && rawArea !== null && rawArea !== ''
@@ -306,7 +312,44 @@ export function validateInquiryPayload(
             : 'يرجى تحديد نوع العقار.',
     }
   }
-  if ((inquiry_type === 'sell' || inquiry_type === 'lease_out') && !city) {
+  let region_id: string | null = rawRegionId
+  let province_id: string | null = rawProvinceId
+  let city_id: string | null = rawCityId
+  let neighborhood_id: string | null = rawNeighborhoodId
+  let city = rawCity
+  let neighborhood = rawNeighborhood
+
+  if (
+    rawRegionId ||
+    rawProvinceId ||
+    rawCityId ||
+    rawNeighborhoodId ||
+    rawCity
+  ) {
+    const canonical = canonicalizePropertyLocation(
+      locations,
+      {
+        region_id: rawRegionId,
+        province_id: rawProvinceId,
+        city_id: rawCityId,
+        neighborhood_id: rawNeighborhoodId,
+        city: rawCity,
+        neighborhood: rawNeighborhood,
+      },
+      locale,
+    )
+    if (!canonical.valid) {
+      return { error: canonical.error }
+    }
+    region_id = canonical.region_id
+    province_id = canonical.province_id
+    city_id = canonical.city_id
+    neighborhood_id = canonical.neighborhood_id
+    city = canonical.city
+    neighborhood = canonical.neighborhood
+  }
+
+  if ((inquiry_type === 'sell' || inquiry_type === 'lease_out') && !city && !city_id) {
     return {
       error:
         locale === 'fr'
@@ -332,12 +375,34 @@ export function validateInquiryPayload(
     }
   }
 
+  const matchedCityNode = city_id
+    ? locations.find((l) => l.id === city_id)
+    : undefined
+  const matchedNhNode = neighborhood_id
+    ? locations.find((l) => l.id === neighborhood_id)
+    : undefined
+
+  const displayCity = matchedCityNode
+    ? locale === 'fr'
+      ? matchedCityNode.name_fr || matchedCityNode.name_ar
+      : locale === 'en'
+        ? matchedCityNode.name_en || matchedCityNode.name_fr || matchedCityNode.name_ar
+        : matchedCityNode.name_ar
+    : rawCity || city
+  const displayNeighborhood = matchedNhNode
+    ? locale === 'fr'
+      ? matchedNhNode.name_fr || matchedNhNode.name_ar
+      : locale === 'en'
+        ? matchedNhNode.name_en || matchedNhNode.name_fr || matchedNhNode.name_ar
+        : matchedNhNode.name_ar
+    : rawNeighborhood || neighborhood
+
   const defaultFallbackTitle =
     locale === 'fr'
-      ? `${property_type || 'Bien'} ${inquiry_type === 'lease_out' ? 'à louer' : 'à vendre'} à ${city}${neighborhood ? ` - ${neighborhood}` : ''}`
+      ? `${property_type || 'Bien'} ${inquiry_type === 'lease_out' ? 'à louer' : 'à vendre'} à ${displayCity}${displayNeighborhood ? ` - ${displayNeighborhood}` : ''}`
       : locale === 'en'
-        ? `${property_type || 'Property'} ${inquiry_type === 'lease_out' ? 'for rent' : 'for sale'} in ${city}${neighborhood ? ` - ${neighborhood}` : ''}`
-        : `${property_type || 'عقار'} ${inquiry_type === 'lease_out' ? 'للكراء' : 'للبيع'} في ${city}${neighborhood ? ` - ${neighborhood}` : ''}`
+        ? `${property_type || 'Property'} ${inquiry_type === 'lease_out' ? 'for rent' : 'for sale'} in ${displayCity}${displayNeighborhood ? ` - ${displayNeighborhood}` : ''}`
+        : `${property_type || 'عقار'} ${inquiry_type === 'lease_out' ? 'للكراء' : 'للبيع'} في ${displayCity}${displayNeighborhood ? ` - ${displayNeighborhood}` : ''}`
 
   const effectiveTitle =
     property_title ||
@@ -355,6 +420,10 @@ export function validateInquiryPayload(
       property_title: effectiveTitle.slice(0, 200),
       inquiry_type,
       property_type,
+      region_id,
+      province_id,
+      city_id,
+      neighborhood_id,
       city,
       neighborhood,
       surface_area: surface_area !== null ? Math.round(surface_area) : null,

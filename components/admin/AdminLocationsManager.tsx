@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   Archive,
   CheckCircle2,
@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { usePlatform } from '@/components/PlatformProvider'
+import { resolveLocationAncestry } from '@/lib/catalog-defaults'
 import { getLocalizedLocationName } from '@/lib/i18n-content'
 import type { LocationNode, LocationType } from '@/lib/types'
 
@@ -71,22 +72,30 @@ export function AdminLocationsManager({
 
   const [formOpen, setFormOpen] = useState(false)
   const [form, setForm] = useState<LocationFormState>(EMPTY_LOCATION_FORM)
+  const [scopeRegionId, setScopeRegionId] = useState('')
+  const [scopeProvinceId, setScopeProvinceId] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [deleteCandidate, setDeleteCandidate] = useState<LocationNode | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const loadAbortRef = useRef<AbortController | null>(null)
 
   const loadLocations = useCallback(async () => {
+    loadAbortRef.current?.abort()
+    const controller = new AbortController()
+    loadAbortRef.current = controller
     setLoading(true)
     try {
       const res = await fetch('/api/admin/locations', {
         cache: 'no-store',
+        signal: controller.signal,
         headers: { 'x-nfas-locale': locale },
       })
       const data = (await res.json()) as {
         locations?: LocationNode[]
         error?: string
       }
+      if (controller.signal.aborted) return
       if (!res.ok) {
         setFeedback({
           type: 'error',
@@ -95,13 +104,16 @@ export function AdminLocationsManager({
         return
       }
       setLocations(Array.isArray(data.locations) ? data.locations : [])
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
       setFeedback({
         type: 'error',
         text: t.admin.messages.connectError,
       })
     } finally {
-      setLoading(false)
+      if (loadAbortRef.current === controller) {
+        setLoading(false)
+      }
     }
   }, [locale, t.admin.messages.connectError, t.admin.messages.loadError])
 
@@ -164,25 +176,62 @@ export function AdminLocationsManager({
     return counts
   }, [locations])
 
+  const modalRegions = useMemo(
+    () => locations.filter((l) => l.location_type === 'region' && l.id !== form.id),
+    [locations, form.id],
+  )
+
+  const modalScopedProvinces = useMemo(
+    () =>
+      locations.filter(
+        (l) =>
+          l.location_type === 'province_prefecture' &&
+          l.id !== form.id &&
+          (!scopeRegionId || l.parent_id === scopeRegionId),
+      ),
+    [locations, form.id, scopeRegionId],
+  )
+
   const parentOptions = useMemo(() => {
     if (form.location_type === 'region') return []
     if (form.location_type === 'province_prefecture') {
-      return locations.filter(
-        (l) => l.location_type === 'region' && l.id !== form.id,
-      )
+      return modalRegions
     }
     if (form.location_type === 'city_commune') {
-      return locations.filter(
-        (l) =>
-          (l.location_type === 'province_prefecture' ||
-            l.location_type === 'region') &&
-          l.id !== form.id,
-      )
+      return locations.filter((l) => {
+        if (l.id === form.id) return false
+        if (l.location_type === 'province_prefecture') {
+          return !scopeRegionId || l.parent_id === scopeRegionId
+        }
+        if (l.location_type === 'region') {
+          return !scopeRegionId || l.id === scopeRegionId
+        }
+        return false
+      })
     }
-    return locations.filter(
-      (l) => l.location_type === 'city_commune' && l.id !== form.id,
-    )
-  }, [locations, form.location_type, form.id])
+    const scopedProvinceIds = scopeRegionId
+      ? new Set(
+          locations
+            .filter(
+              (p) =>
+                p.location_type === 'province_prefecture' &&
+                p.parent_id === scopeRegionId,
+            )
+            .map((p) => p.id),
+        )
+      : null
+    return locations.filter((l) => {
+      if (l.location_type !== 'city_commune' || l.id === form.id) return false
+      if (scopeProvinceId) return l.parent_id === scopeProvinceId
+      if (scopeRegionId) {
+        return (
+          l.parent_id === scopeRegionId ||
+          (l.parent_id !== null && Boolean(scopedProvinceIds?.has(l.parent_id)))
+        )
+      }
+      return true
+    })
+  }, [locations, form.location_type, form.id, modalRegions, scopeRegionId, scopeProvinceId])
 
   const filteredLocations = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -233,6 +282,8 @@ export function AdminLocationsManager({
 
   function openCreateModal(defaultType: LocationType = 'city_commune') {
     setFormError(null)
+    setScopeRegionId('')
+    setScopeProvinceId('')
     setForm({
       ...EMPTY_LOCATION_FORM,
       location_type: defaultType,
@@ -243,6 +294,9 @@ export function AdminLocationsManager({
 
   function openEditModal(loc: LocationNode) {
     setFormError(null)
+    const anc = resolveLocationAncestry(locations, loc.parent_id)
+    setScopeRegionId(anc.region_id || '')
+    setScopeProvinceId(anc.province_id || '')
     setForm({
       id: loc.id,
       location_type: loc.location_type,
@@ -667,13 +721,15 @@ export function AdminLocationsManager({
                   <span>{mgr.fieldLevel}</span>
                   <select
                     value={form.location_type}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      setScopeRegionId('')
+                      setScopeProvinceId('')
                       setForm({
                         ...form,
                         location_type: e.target.value as LocationType,
                         parent_id: '',
                       })
-                    }
+                    }}
                     className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-2.5 text-sm text-[#202923]"
                   >
                     <option value="region">{levelLabels.region}</option>
@@ -682,6 +738,55 @@ export function AdminLocationsManager({
                     <option value="neighborhood">{levelLabels.neighborhood}</option>
                   </select>
                 </label>
+
+                {(form.location_type === 'city_commune' ||
+                  form.location_type === 'neighborhood') && (
+                  <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                    <span>{mgr.scopeRegionLabel}</span>
+                    <select
+                      value={scopeRegionId}
+                      onChange={(e) => {
+                        setScopeRegionId(e.target.value)
+                        setScopeProvinceId('')
+                        setForm({ ...form, parent_id: '' })
+                      }}
+                      className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-2.5 text-sm text-[#202923]"
+                    >
+                      <option value="">{mgr.allRegionsFilter}</option>
+                      {modalRegions.map((reg) => (
+                        <option key={reg.id} value={reg.id}>
+                          {getLocalizedLocationName(reg, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {form.location_type === 'neighborhood' && (
+                  <label className="space-y-1 text-xs font-medium text-[#58655E]">
+                    <span>{mgr.scopeProvinceLabel}</span>
+                    <select
+                      disabled={!scopeRegionId || modalScopedProvinces.length === 0}
+                      value={scopeProvinceId}
+                      onChange={(e) => {
+                        setScopeProvinceId(e.target.value)
+                        setForm({ ...form, parent_id: '' })
+                      }}
+                      className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-2.5 text-sm text-[#202923] disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <option value="">
+                        {!scopeRegionId
+                          ? t.admin.form.selectRegionFirst
+                          : t.admin.form.chooseProvince}
+                      </option>
+                      {modalScopedProvinces.map((prov) => (
+                        <option key={prov.id} value={prov.id}>
+                          {getLocalizedLocationName(prov, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
 
                 {form.location_type !== 'region' && (
                   <label className="space-y-1 text-xs font-medium text-[#58655E]">
@@ -694,7 +799,11 @@ export function AdminLocationsManager({
                       }
                       className="w-full rounded-xl border border-[#E2DDD0] bg-[#F7F5EF] px-3 py-2.5 text-sm text-[#202923]"
                     >
-                      <option value="">{mgr.chooseParent}</option>
+                      <option value="">
+                        {parentOptions.length === 0
+                          ? mgr.noMatchingParents
+                          : mgr.chooseParent}
+                      </option>
                       {parentOptions.map((p) => (
                         <option key={p.id} value={p.id}>
                           {getLocalizedLocationName(p, locale)} ({levelLabels[p.location_type]})

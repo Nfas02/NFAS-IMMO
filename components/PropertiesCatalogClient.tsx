@@ -8,8 +8,13 @@ import {
   LayoutGrid,
   List,
 } from 'lucide-react'
+import { inspectAndRepairPropertyLocation } from '@/lib/catalog-defaults'
 import { localizePath } from '@/lib/i18n'
-import type { PaginatedPropertiesResponse, PropertySearchParams } from '@/lib/types'
+import type {
+  LocationNode,
+  PaginatedPropertiesResponse,
+  PropertySearchParams,
+} from '@/lib/types'
 import { Footer } from './Footer'
 import { Navbar } from './Navbar'
 import { usePlatform } from './PlatformProvider'
@@ -20,14 +25,58 @@ import {
   type FilterValues,
 } from './SearchFilterBar'
 
-function readFiltersFromSearchParams(sp: URLSearchParams): FilterValues {
+function readFiltersFromSearchParams(
+  sp: URLSearchParams,
+  locations: LocationNode[] = [],
+): FilterValues {
+  const rawRegionId = sp.get('regionId') || ''
+  const rawProvinceId = sp.get('provinceId') || ''
+  const rawCityId = sp.get('cityId') || ''
+  const rawCity = sp.get('city') || ''
+  const rawNeighborhoodId = sp.get('neighborhoodId') || ''
+  const rawNeighborhood = sp.get('neighborhood') || ''
+
+  let regionId = rawRegionId
+  let provinceId = rawProvinceId
+  let cityId = rawCityId
+  let city = rawCity
+  let neighborhoodId = rawNeighborhoodId
+  let neighborhood = rawNeighborhood
+
+  if (
+    locations.length > 0 &&
+    (rawRegionId ||
+      rawProvinceId ||
+      rawCityId ||
+      rawCity ||
+      rawNeighborhoodId ||
+      rawNeighborhood)
+  ) {
+    const repaired = inspectAndRepairPropertyLocation(locations, {
+      region_id: rawRegionId || null,
+      province_id: rawProvinceId || null,
+      city_id: rawCityId || null,
+      neighborhood_id: rawNeighborhoodId || null,
+      city: rawCity,
+      neighborhood: rawNeighborhood,
+    })
+    regionId = repaired.region_id
+    provinceId = repaired.province_id
+    cityId = repaired.city_id
+    city = repaired.city
+    neighborhoodId = repaired.neighborhood_id
+    neighborhood = repaired.neighborhood
+  }
+
   return {
     q: sp.get('q') || '',
     type: sp.get('type') || '',
-    regionId: sp.get('regionId') || '',
-    provinceId: sp.get('provinceId') || '',
-    city: sp.get('city') || '',
-    neighborhood: sp.get('neighborhood') || '',
+    regionId,
+    provinceId,
+    cityId,
+    city,
+    neighborhoodId,
+    neighborhood,
     transaction: sp.get('transaction') || '',
     minPrice: sp.get('minPrice') || '',
     maxPrice: sp.get('maxPrice') || '',
@@ -43,13 +92,14 @@ export function PropertiesCatalogClient({
   initialData: PaginatedPropertiesResponse
 }) {
   const router = useRouter()
-  const { locale, t } = usePlatform()
+  const { catalog, locale, t } = usePlatform()
   const searchParams = useSearchParams()
   const searchParamsKey = searchParams.toString()
   const lastAppliedQueryRef = useRef<string>(searchParamsKey)
+  const abortRef = useRef<AbortController | null>(null)
 
   const [filters, setFilters] = useState<FilterValues>(() =>
-    readFiltersFromSearchParams(searchParams),
+    readFiltersFromSearchParams(searchParams, catalog.locations),
   )
   const [sort, setSort] = useState<NonNullable<PropertySearchParams['sort']>>(
     () => {
@@ -76,6 +126,10 @@ export function PropertiesCatalogClient({
       nextPage: number,
       syncUrl = true,
     ) => {
+      abortRef.current?.abort()
+      const controller = new AbortController()
+      abortRef.current = controller
+
       setLoading(true)
       setError(null)
       const params = new URLSearchParams()
@@ -101,6 +155,7 @@ export function PropertiesCatalogClient({
       try {
         const res = await fetch(`/api/properties?${params.toString()}`, {
           headers: { 'x-nfas-locale': locale },
+          signal: controller.signal,
         })
         const payload = (await res.json()) as PaginatedPropertiesResponse & {
           error?: string
@@ -108,23 +163,34 @@ export function PropertiesCatalogClient({
         if (!res.ok) {
           throw new Error(payload.error || t.catalog.loadError)
         }
-        setData(payload)
+        if (!controller.signal.aborted) {
+          setData(payload)
+        }
       } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === 'AbortError') return
         setError(
           err instanceof Error ? err.message : t.catalog.loadGenericError,
         )
       } finally {
-        setLoading(false)
+        if (abortRef.current === controller) {
+          setLoading(false)
+        }
       }
     },
     [router, propertiesBasePath, locale, t.catalog.loadError, t.catalog.loadGenericError],
   )
 
   useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [])
+
+  useEffect(() => {
     if (searchParamsKey === lastAppliedQueryRef.current) return
     lastAppliedQueryRef.current = searchParamsKey
     const nextParams = new URLSearchParams(searchParamsKey)
-    const synced = readFiltersFromSearchParams(nextParams)
+    const synced = readFiltersFromSearchParams(nextParams, catalog.locations)
     const s = nextParams.get('sort')
     const syncedSort: NonNullable<PropertySearchParams['sort']> =
       s === 'price_asc' || s === 'price_desc' || s === 'area_desc'
@@ -135,7 +201,7 @@ export function PropertiesCatalogClient({
     setSort(syncedSort)
     setPage(syncedPage)
     void fetchProperties(synced, syncedSort, syncedPage, false)
-  }, [searchParamsKey, fetchProperties])
+  }, [searchParamsKey, catalog.locations, fetchProperties])
 
   function handleSearch(next: FilterValues) {
     setPage(1)

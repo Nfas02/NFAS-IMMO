@@ -13,7 +13,9 @@ import {
   Upload,
 } from 'lucide-react'
 import {
+  getFilteredCities,
   getFilteredNeighborhoods,
+  getFilteredProvinces,
   getLocationsByType,
 } from '@/lib/catalog-defaults'
 import { LOCALE_HEADER_NAME, localizePath } from '@/lib/i18n'
@@ -70,13 +72,12 @@ export function InquiryForm({
 }: InquiryFormProps) {
   const { locale, t, catalog, currentUser, settings } = usePlatform()
 
-  const dynamicCities = useMemo(
-    () => getLocationsByType(catalog.locations, 'city_commune'),
+  const regions = useMemo(
+    () => getLocationsByType(catalog.locations, 'region'),
     [catalog.locations],
   )
   const defaultPropertyTypeLabel =
     catalog.propertyTypes[0]?.name_ar || 'فيلا'
-  const defaultCityLabel = dynamicCities[0]?.name_ar || 'بنسليمان'
 
   const [customerName, setCustomerName] = useState('')
   const [phone, setPhone] = useState('')
@@ -86,7 +87,11 @@ export function InquiryForm({
   const [propertyType, setPropertyType] = useState<string>(
     defaultPropertyTypeLabel,
   )
-  const [city, setCity] = useState<string>(defaultCityLabel)
+  const [regionId, setRegionId] = useState('')
+  const [provinceId, setProvinceId] = useState('')
+  const [cityId, setCityId] = useState('')
+  const [city, setCity] = useState('')
+  const [neighborhoodId, setNeighborhoodId] = useState('')
   const [neighborhood, setNeighborhood] = useState('')
   const [surfaceArea, setSurfaceArea] = useState('')
   const [askingPrice, setAskingPrice] = useState('')
@@ -122,17 +127,41 @@ export function InquiryForm({
   const showRoomsInputs =
     isOwnerSubmission && !NO_ROOMS_PROPERTY_TYPES.has(propertyType)
 
+  const provinces = useMemo(
+    () =>
+      getFilteredProvinces(catalog.locations, regionId || null, {
+        requireParent: true,
+      }),
+    [catalog.locations, regionId],
+  )
+
+  const cities = useMemo(
+    () =>
+      getFilteredCities(
+        catalog.locations,
+        {
+          regionId: regionId || null,
+          provinceId: provinceId || null,
+          requireParent: true,
+        },
+      ),
+    [catalog.locations, regionId, provinceId],
+  )
+
   const cityNeighborhoods = useMemo(
     () =>
       getFilteredNeighborhoods(catalog.locations, {
-        cityNameAr: city || null,
+        regionId: regionId || null,
+        provinceId: provinceId || null,
+        cityId: cityId || null,
+        requireParent: true,
       }),
-    [catalog.locations, city],
+    [catalog.locations, regionId, provinceId, cityId],
   )
 
   const selectedCityNode = useMemo(
-    () => dynamicCities.find((c) => c.name_ar === city),
-    [dynamicCities, city],
+    () => cities.find((c) => c.id === cityId),
+    [cities, cityId],
   )
   const localizedCityDisplay = selectedCityNode
     ? getLocalizedLocationName(selectedCityNode, locale)
@@ -278,7 +307,11 @@ export function InquiryForm({
           ...(isOwnerSubmission
             ? {
                 property_type: propertyType,
+                region_id: regionId || null,
+                province_id: provinceId || null,
+                city_id: cityId || null,
                 city,
+                neighborhood_id: neighborhoodId || null,
                 neighborhood,
                 surface_area: surfaceArea ? Number(surfaceArea) : null,
                 asking_price: askingPrice ? Number(askingPrice) : null,
@@ -296,6 +329,11 @@ export function InquiryForm({
         setPhone('')
         setEmail('')
         setOwnerTitle('')
+        setRegionId('')
+        setProvinceId('')
+        setCityId('')
+        setCity('')
+        setNeighborhoodId('')
         setNeighborhood('')
         setSurfaceArea('')
         setAskingPrice('')
@@ -456,17 +494,86 @@ export function InquiryForm({
             </label>
 
             <label className="space-y-1 text-xs font-medium text-[#58655E]">
-              <span>{t.inquiry.cityLabel}</span>
+              <span>{t.inquiry.regionLabel}</span>
               <select
-                value={city}
+                required={isOwnerSubmission}
+                value={regionId}
                 onChange={(e) => {
-                  setCity(e.target.value)
+                  setRegionId(e.target.value)
+                  setProvinceId('')
+                  setCityId('')
+                  setCity('')
+                  setNeighborhoodId('')
                   setNeighborhood('')
                 }}
                 className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32]"
               >
-                {dynamicCities.map((c) => (
-                  <option key={c.id} value={c.name_ar}>
+                <option value="">{t.inquiry.selectRegion}</option>
+                {regions.map((reg) => (
+                  <option key={reg.id} value={reg.id}>
+                    {getLocalizedLocationName(reg, locale)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1 text-xs font-medium text-[#58655E]">
+              <span>{t.inquiry.provinceLabel}</span>
+              <select
+                required={isOwnerSubmission && provinces.length > 0}
+                disabled={!regionId || provinces.length === 0}
+                value={provinceId}
+                onChange={(e) => {
+                  setProvinceId(e.target.value)
+                  setCityId('')
+                  setCity('')
+                  setNeighborhoodId('')
+                  setNeighborhood('')
+                }}
+                className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <option value="">
+                  {!regionId
+                    ? t.inquiry.selectRegionFirst
+                    : provinces.length === 0
+                      ? t.inquiry.noProvinces
+                      : t.inquiry.selectProvince}
+                </option>
+                {provinces.map((prov) => (
+                  <option key={prov.id} value={prov.id}>
+                    {getLocalizedLocationName(prov, locale)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1 text-xs font-medium text-[#58655E]">
+              <span>{t.inquiry.cityLabel}</span>
+              <select
+                required={isOwnerSubmission}
+                disabled={(!provinceId && cities.length === 0) || cities.length === 0}
+                value={cityId}
+                onChange={(e) => {
+                  const chosenId = e.target.value
+                  const chosenCity = cities.find((c) => c.id === chosenId)
+                  setCityId(chosenId)
+                  setCity(chosenCity ? chosenCity.name_ar : '')
+                  setNeighborhoodId('')
+                  setNeighborhood('')
+                }}
+                className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <option value="">
+                  {!regionId
+                    ? t.inquiry.selectRegionFirst
+                    : !provinceId && cities.length === 0
+                      ? t.inquiry.selectProvinceFirst
+                      : cities.length === 0
+                        ? t.inquiry.noCities
+                        : t.inquiry.selectCity}
+                </option>
+                {cities.map((c) => (
+                  <option key={c.id} value={c.id}>
                     {getLocalizedLocationName(c, locale)}
                   </option>
                 ))}
@@ -475,19 +582,32 @@ export function InquiryForm({
 
             <label className="space-y-1 text-xs font-medium text-[#58655E]">
               <span>{t.inquiry.neighborhoodLabel}</span>
-              <input
-                type="text"
-                list="owner-neighborhoods"
-                value={neighborhood}
-                onChange={(e) => setNeighborhood(e.target.value)}
-                placeholder={t.inquiry.selectNeighborhood}
-                className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32]"
-              />
-              <datalist id="owner-neighborhoods">
+              <select
+                disabled={!cityId || cityNeighborhoods.length === 0}
+                value={neighborhoodId}
+                onChange={(e) => {
+                  const chosenId = e.target.value
+                  const chosenNh = cityNeighborhoods.find(
+                    (n) => n.id === chosenId,
+                  )
+                  setNeighborhoodId(chosenId)
+                  setNeighborhood(chosenNh ? chosenNh.name_ar : '')
+                }}
+                className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <option value="">
+                  {!cityId
+                    ? t.inquiry.selectCityFirst
+                    : cityNeighborhoods.length === 0
+                      ? t.inquiry.noNeighborhoods
+                      : t.inquiry.selectNeighborhood}
+                </option>
                 {cityNeighborhoods.map((n) => (
-                  <option key={n.id} value={getLocalizedLocationName(n, locale)} />
+                  <option key={n.id} value={n.id}>
+                    {getLocalizedLocationName(n, locale)}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </label>
 
             <label className="space-y-1 text-xs font-medium text-[#58655E]">

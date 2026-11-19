@@ -2,14 +2,20 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  auditLocationHierarchy,
   buildDefaultCatalog,
   canonicalizePropertyLocation,
+  DEFAULT_LOCATIONS,
   findNearestCatalogLocation,
   getCityCoordinates,
   getFilteredCities,
   getFilteredNeighborhoods,
   getFilteredProvinces,
+  getLocationsByType,
+  inspectAndRepairPropertyLocation,
+  resolveLocationAncestry,
 } from '@/lib/catalog-defaults'
+import { listMapProperties, listPublicProperties } from '@/lib/repository'
 import {
   getDictionary,
   getLocaleDirection,
@@ -70,7 +76,15 @@ describe('Task 1 — Location Hierarchy & Canonicalization Audit', () => {
     const rabatCities = getFilteredCities(catalog.locations, {
       regionId: 'loc-reg-04',
     })
-    expect(rabatCities.map((c) => c.id)).toEqual(['loc-city-rabat'])
+    expect(rabatCities.map((c) => c.id)).toEqual(
+      expect.arrayContaining([
+        'loc-city-rabat',
+        'loc-city-sale',
+        'loc-city-temara',
+        'loc-city-skhirat',
+        'loc-city-kenitra',
+      ]),
+    )
   })
 
   it('scopes duplicate Arabic neighborhood names strictly by parent city_id', () => {
@@ -165,6 +179,172 @@ describe('Task 1 — Location Hierarchy & Canonicalization Audit', () => {
       city_id: 'loc-city-rabat', // Rabat city
     })
     expect(wrongRegionCity.valid).toBe(false)
+  })
+
+  it('passes full structural integrity audit across all 12 official Moroccan regions with zero empty regions or provinces', () => {
+    const audit = auditLocationHierarchy(DEFAULT_LOCATIONS)
+    expect(audit.valid).toBe(true)
+    expect(audit.countsByType.region).toBe(12)
+    expect(audit.countsByType.province_prefecture).toBeGreaterThanOrEqual(37)
+    expect(audit.countsByType.city_commune).toBeGreaterThanOrEqual(45)
+    expect(audit.countsByType.neighborhood).toBeGreaterThanOrEqual(115)
+    expect(audit.duplicateIds).toEqual([])
+    expect(audit.duplicateSlugs).toEqual([])
+    expect(audit.duplicateCodes).toEqual([])
+    expect(audit.missingLocalizedNames).toEqual([])
+    expect(audit.orphanParentRefs).toEqual([])
+    expect(audit.invalidParentTypes).toEqual([])
+    expect(audit.cycles).toEqual([])
+    expect(audit.regionsWithoutProvinces).toEqual([])
+    expect(audit.provincesWithoutCities).toEqual([])
+  })
+
+  it('enforces requireParent deterministic cascading across all 12 Moroccan regions without cross-region leakage', () => {
+    expect(
+      getFilteredProvinces(DEFAULT_LOCATIONS, null, { requireParent: true }),
+    ).toEqual([])
+    expect(
+      getFilteredCities(DEFAULT_LOCATIONS, { requireParent: true }),
+    ).toEqual([])
+    expect(
+      getFilteredNeighborhoods(DEFAULT_LOCATIONS, { requireParent: true }),
+    ).toEqual([])
+
+    const regionSamples = [
+      { regionId: 'loc-reg-01', provId: 'loc-prov-tanger', cityId: 'loc-city-tanger' },
+      { regionId: 'loc-reg-02', provId: 'loc-prov-oujda', cityId: 'loc-city-oujda' },
+      { regionId: 'loc-reg-03', provId: 'loc-prov-fes', cityId: 'loc-city-fes' },
+      { regionId: 'loc-reg-04', provId: 'loc-prov-rabat', cityId: 'loc-city-rabat' },
+      { regionId: 'loc-reg-06', provId: 'loc-prov-benslimane', cityId: 'loc-city-mansouria' },
+      { regionId: 'loc-reg-07', provId: 'loc-prov-marrakech', cityId: 'loc-city-marrakech' },
+      { regionId: 'loc-reg-09', provId: 'loc-prov-agadir', cityId: 'loc-city-agadir' },
+      { regionId: 'loc-reg-12', provId: 'loc-prov-dakhla', cityId: 'loc-city-dakhla' },
+    ]
+
+    for (const sample of regionSamples) {
+      const provs = getFilteredProvinces(DEFAULT_LOCATIONS, sample.regionId, {
+        requireParent: true,
+      })
+      expect(provs.length).toBeGreaterThanOrEqual(1)
+      expect(provs.every((p) => p.parent_id === sample.regionId)).toBe(true)
+      expect(provs.some((p) => p.id === sample.provId)).toBe(true)
+
+      const cities = getFilteredCities(
+        DEFAULT_LOCATIONS,
+        { regionId: sample.regionId, provinceId: sample.provId, requireParent: true },
+      )
+      expect(cities.length).toBeGreaterThanOrEqual(1)
+      expect(cities.every((c) => c.parent_id === sample.provId)).toBe(true)
+      expect(cities.some((c) => c.id === sample.cityId)).toBe(true)
+
+      const neighborhoods = getFilteredNeighborhoods(DEFAULT_LOCATIONS, {
+        regionId: sample.regionId,
+        provinceId: sample.provId,
+        cityId: sample.cityId,
+        requireParent: true,
+      })
+      expect(neighborhoods.length).toBeGreaterThanOrEqual(2)
+      expect(neighborhoods.every((n) => n.parent_id === sample.cityId)).toBe(true)
+    }
+
+    // Wrong parent combination returns zero children cleanly
+    expect(
+      getFilteredNeighborhoods(DEFAULT_LOCATIONS, {
+        regionId: 'loc-reg-04',
+        provinceId: 'loc-prov-rabat',
+        cityId: 'loc-city-benslimane',
+        requireParent: true,
+      }),
+    ).toEqual([])
+  })
+
+  it('repairs corrupt stored property location ancestry and validates inquiry hierarchy payloads', async () => {
+    const repaired = inspectAndRepairPropertyLocation(DEFAULT_LOCATIONS, {
+      region_id: 'loc-reg-07', // Marrakech (corrupt!)
+      province_id: 'loc-prov-rabat', // Rabat (corrupt!)
+      city_id: 'loc-city-benslimane', // Benslimane (authoritative deepest valid node)
+      neighborhood_id: 'loc-nh-rb-2', // Hay Riad Rabat (belongs to Rabat, not Benslimane!)
+      city: 'بنسليمان',
+      neighborhood: 'حي الرياض',
+    })
+    expect(repaired.hadConflict).toBe(true)
+    expect(repaired.region_id).toBe('loc-reg-06')
+    expect(repaired.province_id).toBe('loc-prov-benslimane')
+    expect(repaired.city_id).toBe('loc-city-benslimane')
+    expect(repaired.neighborhood_id).toBe('')
+    expect(repaired.neighborhood).toBe('')
+
+    const validInq = validateInquiryPayload(
+      {
+        customer_name: 'Nadia',
+        phone: '+212611223344',
+        inquiry_type: 'sell',
+        property_type: 'فيلا',
+        region_id: 'loc-reg-07',
+        province_id: 'loc-prov-marrakech',
+        city_id: 'loc-city-marrakech',
+        neighborhood_id: 'loc-nh-ma-1',
+        message: 'Selling a villa in Gueliz Marrakech.',
+      },
+      'en',
+      DEFAULT_LOCATIONS,
+    )
+    expect(validInq.error).toBeUndefined()
+    expect(validInq.data?.region_id).toBe('loc-reg-07')
+    expect(validInq.data?.city).toBe('مراكش')
+    expect(validInq.data?.neighborhood).toBe('جليز')
+
+    const badInq = validateInquiryPayload(
+      {
+        customer_name: 'Nadia',
+        phone: '+212611223344',
+        inquiry_type: 'sell',
+        property_type: 'فيلا',
+        region_id: 'loc-reg-01', // Tanger region
+        city_id: 'loc-city-marrakech', // Marrakech city
+        message: 'Mismatched location payload.',
+      },
+      'fr',
+      DEFAULT_LOCATIONS,
+    )
+    expect(badInq.error).toBeTruthy()
+
+    const byCityId = await listPublicProperties({ cityId: 'loc-city-mansouria' })
+    expect(byCityId.total).toBeGreaterThanOrEqual(1)
+    expect(byCityId.items.every((p) => p.city_id === 'loc-city-mansouria')).toBe(true)
+
+    const byLocalizedCity = await listPublicProperties({ city: 'El Mansouria' })
+    expect(byLocalizedCity.total).toBe(byCityId.total)
+
+    const mapByRegion = await listMapProperties({ regionId: 'loc-reg-06' })
+    expect(mapByRegion.total).toBeGreaterThanOrEqual(3)
+    expect(
+      mapByRegion.items.every(
+        (p) =>
+          resolveLocationAncestry(DEFAULT_LOCATIONS, p.city_id).region_id ===
+          'loc-reg-06',
+      ),
+    ).toBe(true)
+  })
+
+  it('007_complete_moroccan_location_hierarchy.sql is strictly additive and seeds all 12 regions', () => {
+    const sql = readFileSync(
+      path.join(
+        process.cwd(),
+        'supabase',
+        'migrations',
+        '007_complete_moroccan_location_hierarchy.sql',
+      ),
+      'utf8',
+    )
+    expect(sql).not.toMatch(/\bDROP\s+TABLE\b/i)
+    expect(sql).not.toMatch(/\bTRUNCATE\s+TABLE\b/i)
+    const lower = sql.toLowerCase()
+    expect(lower).toContain('alter table public.inquiries')
+    expect(lower).toContain('add column if not exists region_id')
+    expect(lower).toContain('on conflict (code) do nothing')
+    expect(lower).toContain('ma-07-marrakech')
+    expect(lower).toContain('city-dakhla')
   })
 })
 

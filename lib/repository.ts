@@ -2,11 +2,13 @@ import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {
+  DEFAULT_LOCATIONS,
   buildDefaultCatalog,
   canonicalizePropertyLocation,
+  inspectAndRepairPropertyLocation,
   matchesPropertyTypeFilter,
   matchesTransactionFilter,
-  resolveLocationAncestry,
+  resolveCityHierarchy,
 } from './catalog-defaults'
 import { getAdminCatalog, getPublicCatalog } from './catalog-repository'
 import { isValidCoordinatePair } from './geo'
@@ -33,6 +35,7 @@ import type {
   InquiryStatus,
   InquiryType,
   Locale,
+  LocationNode,
   LocationVisibility,
   MapPropertiesFilters,
   MapPropertiesResponse,
@@ -404,7 +407,26 @@ function buildInitialLocalStore(): LocalStoreData {
   }
 }
 
-function enrichLegacyLocalProperty(prop: Property): Property {
+function getMergedStoreLocations(parsed?: LocalStoreData): LocationNode[] {
+  const existing = Array.isArray(parsed?.catalog?.locations)
+    ? parsed.catalog.locations
+    : []
+  if (existing.length === 0) return DEFAULT_LOCATIONS
+  const merged = [...existing]
+  const seenIds = new Set(existing.map((l) => l.id))
+  for (const def of DEFAULT_LOCATIONS) {
+    if (!seenIds.has(def.id)) {
+      merged.push(def)
+      seenIds.add(def.id)
+    }
+  }
+  return merged
+}
+
+function enrichLegacyLocalProperty(
+  prop: Property,
+  locations: LocationNode[] = DEFAULT_LOCATIONS,
+): Property {
   const defaults = buildDefaultCatalog('local-demo')
   const patched: Property = { ...prop }
 
@@ -427,29 +449,36 @@ function enrichLegacyLocalProperty(prop: Property): Property {
     patched.location_visibility = 'exact'
   }
 
-  if (!patched.city_id && patched.city) {
-    const cityNode = defaults.locations.find(
-      (l) => l.location_type === 'city_commune' && l.name_ar === patched.city,
-    )
-    if (cityNode) {
-      const nhNode = patched.neighborhood
-        ? defaults.locations.find(
-            (l) =>
-              l.location_type === 'neighborhood' &&
-              l.parent_id === cityNode.id &&
-              l.name_ar === patched.neighborhood,
-          )
-        : undefined
-      const ancestry = resolveLocationAncestry(
-        defaults.locations,
-        nhNode?.id || cityNode.id,
-      )
-      patched.location_id = nhNode?.id || cityNode.id
-      patched.region_id = ancestry.region_id
-      patched.province_id = ancestry.province_id
-      patched.city_id = ancestry.city_id
-      patched.neighborhood_id = ancestry.neighborhood_id
+  if (
+    patched.city ||
+    patched.city_id ||
+    patched.neighborhood_id ||
+    patched.province_id ||
+    patched.region_id
+  ) {
+    const repaired = inspectAndRepairPropertyLocation(locations, {
+      region_id: patched.region_id,
+      province_id: patched.province_id,
+      city_id: patched.city_id,
+      neighborhood_id: patched.neighborhood_id,
+      city: patched.city,
+      neighborhood: patched.neighborhood,
+    })
+    patched.region_id = repaired.region_id || null
+    patched.province_id = repaired.province_id || null
+    patched.city_id = repaired.city_id || null
+    patched.neighborhood_id = repaired.neighborhood_id || null
+    if (repaired.city) patched.city = repaired.city
+    if (repaired.neighborhood || repaired.hadConflict) {
+      patched.neighborhood = repaired.neighborhood
     }
+    patched.location_id =
+      patched.neighborhood_id ||
+      patched.city_id ||
+      patched.province_id ||
+      patched.region_id ||
+      patched.location_id ||
+      null
   }
 
   return patched
@@ -463,7 +492,10 @@ async function readLocalStore(): Promise<LocalStoreData> {
   try {
     const raw = await fs.readFile(STORE_PATH, 'utf8')
     const parsed = JSON.parse(raw) as LocalStoreData
-    parsed.properties = (parsed.properties || []).map(enrichLegacyLocalProperty)
+    const locations = getMergedStoreLocations(parsed)
+    parsed.properties = (parsed.properties || []).map((p) =>
+      enrichLegacyLocalProperty(p, locations),
+    )
     return parsed
   } catch {
     const initial = buildInitialLocalStore()
@@ -558,8 +590,44 @@ function applyPropertyFilters(
   items: Property[],
   params: PropertySearchParams,
   propertyTypes = buildDefaultCatalog('local-demo').propertyTypes,
+  locations: LocationNode[] = DEFAULT_LOCATIONS,
 ): Property[] {
   const q = params.q?.trim().toLowerCase() || ''
+
+  const cityNameFilter = params.city?.trim() || ''
+  const matchingCityIdsByName =
+    !params.cityId && cityNameFilter
+      ? new Set(
+          locations
+            .filter(
+              (l) =>
+                l.location_type === 'city_commune' &&
+                (l.name_ar === cityNameFilter ||
+                  l.name_fr.toLowerCase() === cityNameFilter.toLowerCase() ||
+                  (l.name_en || '').toLowerCase() === cityNameFilter.toLowerCase() ||
+                  l.slug.toLowerCase() === cityNameFilter.toLowerCase()),
+            )
+            .map((l) => l.id),
+        )
+      : null
+
+  const nhNameFilter = params.neighborhood?.trim() || ''
+  const matchingNhIdsByName =
+    !params.neighborhoodId && nhNameFilter
+      ? new Set(
+          locations
+            .filter(
+              (l) =>
+                l.location_type === 'neighborhood' &&
+                (l.name_ar === nhNameFilter ||
+                  l.name_fr.toLowerCase() === nhNameFilter.toLowerCase() ||
+                  (l.name_en || '').toLowerCase() === nhNameFilter.toLowerCase() ||
+                  l.slug.toLowerCase() === nhNameFilter.toLowerCase()),
+            )
+            .map((l) => l.id),
+            )
+      : null
+
   return items.filter((item) => {
     if (q) {
       const frTitle = item.translations?.fr?.title || ''
@@ -578,13 +646,21 @@ function applyPropertyFilters(
     }
     if (params.regionId && item.region_id !== params.regionId) return false
     if (params.provinceId && item.province_id !== params.provinceId) return false
-    if (params.cityId && item.city_id !== params.cityId) return false
-    if (params.neighborhoodId && item.neighborhood_id !== params.neighborhoodId) {
-      return false
+    if (params.cityId) {
+      if (item.city_id !== params.cityId) return false
+    } else if (cityNameFilter) {
+      const idMatch =
+        item.city_id && matchingCityIdsByName?.has(item.city_id)
+      const strMatch = item.city === cityNameFilter
+      if (!idMatch && !strMatch) return false
     }
-    if (params.city && item.city !== params.city) return false
-    if (params.neighborhood && item.neighborhood !== params.neighborhood) {
-      return false
+    if (params.neighborhoodId) {
+      if (item.neighborhood_id !== params.neighborhoodId) return false
+    } else if (nhNameFilter) {
+      const idMatch =
+        item.neighborhood_id && matchingNhIdsByName?.has(item.neighborhood_id)
+      const strMatch = item.neighborhood === nhNameFilter
+      if (!idMatch && !strMatch) return false
     }
     if (params.transaction && !matchesTransactionFilter(item, params.transaction)) {
       return false
@@ -677,12 +753,40 @@ export async function listPublicProperties(
 
     if (params.regionId) query = query.eq('region_id', params.regionId)
     if (params.provinceId) query = query.eq('province_id', params.provinceId)
-    if (params.cityId) query = query.eq('city_id', params.cityId)
+    if (params.cityId) {
+      query = query.eq('city_id', params.cityId)
+    } else if (params.city) {
+      const resolved = resolveCityHierarchy(catalog.locations, {
+        cityName: params.city,
+        provinceId: params.provinceId,
+        regionId: params.regionId,
+      })
+      if (resolved.cityNode) {
+        const arName = escapePostgrestFilter(resolved.cityNode.name_ar)
+        query = query.or(`city_id.eq.${resolved.cityNode.id},city.eq.${arName}`)
+      } else {
+        query = query.eq('city', params.city)
+      }
+    }
     if (params.neighborhoodId) {
       query = query.eq('neighborhood_id', params.neighborhoodId)
+    } else if (params.neighborhood) {
+      const cleanNh = params.neighborhood.trim().toLowerCase()
+      const matchedNh = catalog.locations.find(
+        (l) =>
+          l.location_type === 'neighborhood' &&
+          (l.name_ar === params.neighborhood?.trim() ||
+            l.name_fr.toLowerCase() === cleanNh ||
+            (l.name_en || '').toLowerCase() === cleanNh),
+      )
+      if (matchedNh) {
+        query = query.or(
+          `neighborhood_id.eq.${matchedNh.id},neighborhood.eq.${escapePostgrestFilter(matchedNh.name_ar)}`,
+        )
+      } else {
+        query = query.eq('neighborhood', params.neighborhood)
+      }
     }
-    if (params.city) query = query.eq('city', params.city)
-    if (params.neighborhood) query = query.eq('neighborhood', params.neighborhood)
     if (params.usage) query = query.eq('property_usage_code', params.usage)
 
     if (params.type && params.type.trim()) {
@@ -782,12 +886,13 @@ export async function listPublicProperties(
   const store = await readLocalStore()
   const propertyTypes =
     store.catalog?.propertyTypes || buildDefaultCatalog('local-demo').propertyTypes
+  const locations = getMergedStoreLocations(store)
   const allPublished = store.properties.filter((p) =>
     isLocalPublicPropertyVisible(p),
   )
 
   const filtered = sortProperties(
-    applyPropertyFilters(allPublished, params, propertyTypes),
+    applyPropertyFilters(allPublished, params, propertyTypes, locations),
     params.sort,
   )
   const total = filtered.length
@@ -972,13 +1077,40 @@ export async function listMapProperties(
 
       if (filters.regionId) query = query.eq('region_id', filters.regionId)
       if (filters.provinceId) query = query.eq('province_id', filters.provinceId)
-      if (filters.cityId) query = query.eq('city_id', filters.cityId)
+      if (filters.cityId) {
+        query = query.eq('city_id', filters.cityId)
+      } else if (filters.city) {
+        const resolved = resolveCityHierarchy(catalog.locations, {
+          cityName: filters.city,
+          provinceId: filters.provinceId,
+          regionId: filters.regionId,
+        })
+        if (resolved.cityNode) {
+          query = query.or(
+            `city_id.eq.${resolved.cityNode.id},city.eq.${escapePostgrestFilter(resolved.cityNode.name_ar)}`,
+          )
+        } else {
+          query = query.eq('city', filters.city)
+        }
+      }
       if (filters.neighborhoodId) {
         query = query.eq('neighborhood_id', filters.neighborhoodId)
-      }
-      if (filters.city) query = query.eq('city', filters.city)
-      if (filters.neighborhood) {
-        query = query.eq('neighborhood', filters.neighborhood)
+      } else if (filters.neighborhood) {
+        const cleanNh = filters.neighborhood.trim().toLowerCase()
+        const matchedNh = catalog.locations.find(
+          (l) =>
+            l.location_type === 'neighborhood' &&
+            (l.name_ar === filters.neighborhood?.trim() ||
+              l.name_fr.toLowerCase() === cleanNh ||
+              (l.name_en || '').toLowerCase() === cleanNh),
+        )
+        if (matchedNh) {
+          query = query.or(
+            `neighborhood_id.eq.${matchedNh.id},neighborhood.eq.${escapePostgrestFilter(matchedNh.name_ar)}`,
+          )
+        } else {
+          query = query.eq('neighborhood', filters.neighborhood)
+        }
       }
 
       if (filters.type) {
@@ -1055,6 +1187,7 @@ export async function listMapProperties(
     const store = await readLocalStore()
     const propertyTypes =
       store.catalog?.propertyTypes || buildDefaultCatalog('local-demo').propertyTypes
+    const locations = getMergedStoreLocations(store)
     const filtered = sortProperties(
       applyPropertyFilters(
         store.properties.filter((p) => isLocalPublicPropertyVisible(p)),
@@ -1071,6 +1204,7 @@ export async function listMapProperties(
           maxPrice: filters.maxPrice,
         },
         propertyTypes,
+        locations,
       ),
       'newest',
     )
@@ -1254,6 +1388,10 @@ export async function createInquiry(input: {
   message: string
   inquiry_type: InquiryType
   property_type?: string
+  region_id?: string | null
+  province_id?: string | null
+  city_id?: string | null
+  neighborhood_id?: string | null
   city?: string
   neighborhood?: string
   surface_area?: number | null
@@ -1267,26 +1405,52 @@ export async function createInquiry(input: {
     const client =
       createSupabaseAdminClient() || (await createSupabaseServerClient())
     if (client) {
-      const { data, error } = await client
+      const baseInsert = {
+        customer_name: input.customer_name,
+        email: input.email,
+        phone: input.phone,
+        property_id: input.property_id,
+        property_title: input.property_title,
+        message: input.message,
+        inquiry_type: input.inquiry_type,
+        status: 'new',
+        property_type: input.property_type || '',
+        city: input.city || '',
+        neighborhood: input.neighborhood || '',
+        surface_area: input.surface_area ?? null,
+        asking_price: input.asking_price ?? null,
+        images: input.images || [],
+      }
+      const extendedInsert = {
+        ...baseInsert,
+        region_id: input.region_id || null,
+        province_id: input.province_id || null,
+        city_id: input.city_id || null,
+        neighborhood_id: input.neighborhood_id || null,
+      }
+
+      let { data, error } = await client
         .from('inquiries')
-        .insert({
-          customer_name: input.customer_name,
-          email: input.email,
-          phone: input.phone,
-          property_id: input.property_id,
-          property_title: input.property_title,
-          message: input.message,
-          inquiry_type: input.inquiry_type,
-          status: 'new',
-          property_type: input.property_type || '',
-          city: input.city || '',
-          neighborhood: input.neighborhood || '',
-          surface_area: input.surface_area ?? null,
-          asking_price: input.asking_price ?? null,
-          images: input.images || [],
-        })
+        .insert(extendedInsert)
         .select('*')
         .single()
+
+      if (
+        error &&
+        (error.code === '42703' ||
+          error.code === 'PGRST204' ||
+          /region_id|province_id|city_id|neighborhood_id|column.*does not exist/i.test(
+            error.message || '',
+          ))
+      ) {
+        const retry = await client
+          .from('inquiries')
+          .insert(baseInsert)
+          .select('*')
+          .single()
+        data = retry.data
+        error = retry.error
+      }
 
       if (error) {
         throw new Error(error.message)
@@ -1310,6 +1474,10 @@ export async function createInquiry(input: {
     inquiry_type: input.inquiry_type,
     status: 'new',
     property_type: input.property_type || '',
+    region_id: input.region_id || null,
+    province_id: input.province_id || null,
+    city_id: input.city_id || null,
+    neighborhood_id: input.neighborhood_id || null,
     city: input.city || '',
     neighborhood: input.neighborhood || '',
     surface_area: input.surface_area ?? null,
