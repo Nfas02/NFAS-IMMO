@@ -22,6 +22,7 @@ import {
   stripLocalePrefix,
   type TranslationDictionary,
 } from '@/lib/i18n'
+import { getResolvedLogo } from '@/lib/site-content'
 import type {
   AccountStatus,
   AgentVerificationStatus,
@@ -257,6 +258,33 @@ export function PlatformProvider({
       cancelled = true
     }
   }, [])
+
+  const resolvedLogoUrl = getResolvedLogo(settings).url
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const targetHref = resolvedLogoUrl || '/icon.svg?v=2'
+    const existingIcons = document.querySelectorAll<HTMLLinkElement>(
+      "link[rel='icon'], link[rel='shortcut icon'], link[rel='apple-touch-icon']",
+    )
+    if (existingIcons.length === 0) {
+      const link = document.createElement('link')
+      link.rel = 'icon'
+      link.href = targetHref
+      document.head.appendChild(link)
+      return
+    }
+    existingIcons.forEach((link) => {
+      link.href = targetHref
+      if (resolvedLogoUrl) {
+        link.removeAttribute('media')
+        link.removeAttribute('type')
+      } else if (link.rel === 'apple-touch-icon') {
+        link.href = '/apple-icon.png?v=2'
+      } else {
+        link.type = 'image/svg+xml'
+      }
+    })
+  }, [resolvedLogoUrl])
 
   const setTheme = useCallback((nextTheme: ThemeMode) => {
     setThemeState(nextTheme)

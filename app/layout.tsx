@@ -17,6 +17,7 @@ import {
 import { getServerLocale } from '@/lib/i18n-server'
 import { getSiteSettings } from '@/lib/repository'
 import { getSiteOrigin, serializeJsonLd } from '@/lib/site'
+import { getResolvedLogo } from '@/lib/site-content'
 import { getSupabaseEnv } from '@/lib/supabase-server'
 import './globals.css'
 
@@ -53,6 +54,7 @@ export async function generateMetadata(): Promise<Metadata> {
   }))
 
   const settings = getLocalizedSiteSettings(rawSettings, locale)
+  const resolvedLogo = getResolvedLogo(rawSettings)
   const siteUrl = getSiteOrigin()
   const resolvedTitle = settings.seo_title || t.seo.defaultTitle
   const resolvedDescription = settings.seo_description || t.seo.defaultDescription
@@ -123,14 +125,21 @@ export async function generateMetadata(): Promise<Metadata> {
       description: resolvedDescription,
       images: ['/images/hero-villa.jpg'],
     },
-    icons: {
-      icon: [
-        { url: '/icon-light-32x32.png', media: '(prefers-color-scheme: light)' },
-        { url: '/icon-dark-32x32.png', media: '(prefers-color-scheme: dark)' },
-        { url: '/icon.svg', type: 'image/svg+xml' },
-      ],
-      apple: '/apple-icon.png',
-    },
+    icons: resolvedLogo.url
+      ? {
+          icon: [{ url: resolvedLogo.url }],
+          shortcut: [resolvedLogo.url],
+          apple: [{ url: resolvedLogo.url }],
+        }
+      : {
+          icon: [
+            { url: '/icon.svg?v=2', type: 'image/svg+xml' },
+            { url: '/icon-light-32x32.png?v=2', sizes: '32x32', media: '(prefers-color-scheme: light)' },
+            { url: '/icon-dark-32x32.png?v=2', sizes: '32x32', media: '(prefers-color-scheme: dark)' },
+          ],
+          shortcut: ['/icon-light-32x32.png?v=2'],
+          apple: [{ url: '/apple-icon.png?v=2', sizes: '180x180' }],
+        },
   }
 }
 
