@@ -21,11 +21,13 @@ import {
   LogOut,
   MapPin,
   MessageCircle,
+  Moon,
   Pencil,
   Phone,
   Plus,
   Settings,
   Star,
+  Sun,
   Tags,
   Trash2,
   Upload,
@@ -221,8 +223,30 @@ export function AdminDashboardClient({
   initialAuth,
   initialData,
 }: AdminInitialProps = {}) {
-  const { locale, dir, t, setLocale, catalog, refreshCatalog, refreshSettings } =
-    usePlatform()
+  const {
+    locale,
+    dir,
+    t,
+    setLocale,
+    theme,
+    toggleTheme,
+    catalog,
+    refreshCatalog,
+    refreshSettings,
+  } = usePlatform()
+
+  const themeToggleLabel =
+    theme === 'dark'
+      ? locale === 'fr'
+        ? 'Activer le mode clair'
+        : locale === 'en'
+          ? 'Switch to light mode'
+          : 'تفعيل الوضع الفاتح'
+      : locale === 'fr'
+        ? 'Activer le mode sombre'
+        : locale === 'en'
+          ? 'Switch to dark mode'
+          : 'تفعيل الوضع الداكن'
   const [checkingAuth, setCheckingAuth] = useState(!initialAuth)
   const [authenticated, setAuthenticated] = useState(
     initialAuth?.authenticated ?? false,
@@ -1449,6 +1473,22 @@ export function AdminDashboardClient({
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              data-testid="admin-theme-toggle"
+              onClick={toggleTheme}
+              aria-label={themeToggleLabel}
+              aria-pressed={theme === 'dark'}
+              title={themeToggleLabel}
+              className="inline-flex size-8 items-center justify-center rounded-lg border border-white/20 text-white/90 hover:border-[#C6A052] hover:text-[#C6A052] transition-colors shrink-0"
+            >
+              {theme === 'dark' ? (
+                <Sun className="size-4 text-[#C6A052]" />
+              ) : (
+                <Moon className="size-4" />
+              )}
+            </button>
 
             <Link
               href={localizePath('/', locale)}

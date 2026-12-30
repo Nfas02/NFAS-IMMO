@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useState } from 'react'
-import { Heart, LogIn, LogOut, Menu, MessageCircle, Scale, User, X } from 'lucide-react'
+import { Heart, LogIn, LogOut, Menu, MessageCircle, Moon, Scale, Sun, User, X } from 'lucide-react'
 import {
   LOCALE_SWITCHER_LABELS,
   SUPPORTED_LOCALES,
@@ -22,6 +22,8 @@ export function Navbar() {
     locale,
     t,
     setLocale,
+    theme,
+    toggleTheme,
     settings,
     currentUser,
     favoriteIds,
@@ -30,6 +32,19 @@ export function Navbar() {
     setCompareOpen,
     logout,
   } = usePlatform()
+
+  const themeToggleLabel =
+    theme === 'dark'
+      ? locale === 'fr'
+        ? 'Activer le mode clair'
+        : locale === 'en'
+          ? 'Switch to light mode'
+          : 'تفعيل الوضع الفاتح'
+      : locale === 'fr'
+        ? 'Activer le mode sombre'
+        : locale === 'en'
+          ? 'Switch to dark mode'
+          : 'تفعيل الوضع الداكن'
 
   const localizedSettings = getLocalizedSiteSettings(settings, locale)
   const logo = getResolvedLogo(settings)
@@ -136,6 +151,22 @@ export function Navbar() {
               )
             })}
           </div>
+
+          <button
+            type="button"
+            data-testid="theme-toggle"
+            onClick={toggleTheme}
+            aria-label={themeToggleLabel}
+            aria-pressed={theme === 'dark'}
+            title={themeToggleLabel}
+            className="inline-flex size-9 items-center justify-center rounded-lg border border-white/15 text-white/90 hover:border-[#C6A052] hover:text-[#C6A052] transition-colors shrink-0"
+          >
+            {theme === 'dark' ? (
+              <Sun className="size-4 text-[#C6A052]" />
+            ) : (
+              <Moon className="size-4" />
+            )}
+          </button>
 
           <button
             type="button"

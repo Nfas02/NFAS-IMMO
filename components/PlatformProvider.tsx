@@ -45,11 +45,16 @@ export interface ClientAuthUser {
   mode: 'supabase' | 'local-env' | 'dev-preview'
 }
 
+export type ThemeMode = 'light' | 'dark'
+
 interface PlatformContextValue {
   locale: Locale
   dir: 'rtl' | 'ltr'
   t: TranslationDictionary
   setLocale: (nextLocale: Locale) => void
+  theme: ThemeMode
+  setTheme: (nextTheme: ThemeMode) => void
+  toggleTheme: () => void
   settings: SiteSettings
   catalog: DynamicCatalogData
   currentUser: ClientAuthUser | null
@@ -86,6 +91,14 @@ const MAX_COMPARE_ITEMS = 3
 const COMPARE_IDS_STORAGE_KEY = 'nfas_compare_ids'
 const LEGACY_COMPARE_STORAGE_KEY = 'nfas_compare_properties'
 const FAV_STORAGE_KEY = 'nfas_favorite_ids'
+const THEME_STORAGE_KEY = 'nfas_theme'
+
+function applyDocumentTheme(nextTheme: ThemeMode): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  root.classList.toggle('dark', nextTheme === 'dark')
+  root.style.colorScheme = nextTheme
+}
 
 function parseUniqueStringArray(raw: string | null, limit?: number): string[] {
   if (!raw) return []
@@ -207,6 +220,7 @@ export function PlatformProvider({
   const [favoritesOpen, setFavoritesOpen] = useState(false)
   const [compareOpen, setCompareOpen] = useState(false)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const [theme, setThemeState] = useState<ThemeMode>('light')
 
   const favoriteIdsRef = useRef<string[]>([])
   const inFlightFavsRef = useRef<Set<string>>(new Set())
@@ -224,6 +238,48 @@ export function PlatformProvider({
       document.documentElement.dir = dir
     }
   }, [locale, dir])
+
+  useEffect(() => {
+    let cancelled = false
+    let resolved: ThemeMode = 'light'
+    try {
+      resolved = localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light'
+    } catch {
+      resolved = 'light'
+    }
+    applyDocumentTheme(resolved)
+    Promise.resolve().then(() => {
+      if (!cancelled && resolved !== 'light') {
+        setThemeState(resolved)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const setTheme = useCallback((nextTheme: ThemeMode) => {
+    setThemeState(nextTheme)
+    applyDocumentTheme(nextTheme)
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, nextTheme)
+    } catch {
+      // Ignore storage quota or private mode issues
+    }
+  }, [])
+
+  const toggleTheme = useCallback(() => {
+    setThemeState((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark'
+      applyDocumentTheme(next)
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, next)
+      } catch {
+        // Ignore storage quota or private mode issues
+      }
+      return next
+    })
+  }, [])
 
   const setLocale = useCallback(
     (nextLocale: Locale) => {
@@ -502,6 +558,15 @@ export function PlatformProvider({
         setCompareIds([])
         setCompareList([])
         setCompareError(null)
+        setThemeState('light')
+        applyDocumentTheme('light')
+        return
+      }
+
+      if (e.key === THEME_STORAGE_KEY) {
+        const nextTheme: ThemeMode = e.newValue === 'dark' ? 'dark' : 'light'
+        setThemeState(nextTheme)
+        applyDocumentTheme(nextTheme)
         return
       }
 
@@ -722,6 +787,9 @@ export function PlatformProvider({
         dir,
         t,
         setLocale,
+        theme,
+        setTheme,
+        toggleTheme,
         settings,
         catalog,
         currentUser,

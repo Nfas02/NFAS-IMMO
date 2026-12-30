@@ -238,8 +238,8 @@ const COPY = {
     uploading: 'جاري الرفع...',
     deleteResetLogo: 'حذف الشعار',
     resetDefault: 'استعادة الافتراضي',
-    darkPreview: 'معاينة الشريط العلوي',
-    lightPreview: 'معاينة خلفية فاتحة',
+    darkPreview: 'معاينة الوضع الداكن / الشريط العلوي',
+    lightPreview: 'معاينة الوضع الفاتح',
     urlLabel: 'رابط الصورة (URL)',
     altLabel: 'النص البديل (Alt)',
     captionLabel: 'تعليق / Caption',
@@ -304,8 +304,8 @@ const COPY = {
     uploading: 'Envoi...',
     deleteResetLogo: 'Supprimer le logo',
     resetDefault: 'Réinitialiser',
-    darkPreview: 'Aperçu en-tête sombre',
-    lightPreview: 'Aperçu fond clair',
+    darkPreview: 'Aperçu mode sombre / en-tête',
+    lightPreview: 'Aperçu mode clair',
     urlLabel: 'URL de l’image',
     altLabel: 'Texte alternatif (Alt)',
     captionLabel: 'Légende (Caption)',
@@ -370,8 +370,8 @@ const COPY = {
     uploading: 'Uploading...',
     deleteResetLogo: 'Delete Logo',
     resetDefault: 'Reset to Default',
-    darkPreview: 'Dark Header Preview',
-    lightPreview: 'Light Surface Preview',
+    darkPreview: 'Dark Mode / Header Preview',
+    lightPreview: 'Light Mode Preview',
     urlLabel: 'Image URL',
     altLabel: 'Alt Text',
     captionLabel: 'Caption',
@@ -888,7 +888,10 @@ export function AdminSiteControlPanel({
             <span className="text-[10px] text-white/60">{copy.darkPreview}</span>
           </div>
 
-          <div className="rounded-xl bg-[#F7F5EF] border border-[#E2DDD0] p-4 flex flex-col items-center justify-center gap-2.5 min-h-24">
+          <div
+            data-theme-preview="light"
+            className="rounded-xl bg-[#F7F5EF] border border-[#E2DDD0] p-4 flex flex-col items-center justify-center gap-2.5 min-h-24"
+          >
             <div className="flex items-center gap-3">
               {safeLogoPreview ? (
                 <img

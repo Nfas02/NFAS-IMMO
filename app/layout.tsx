@@ -135,7 +135,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export const viewport: Viewport = {
-  colorScheme: 'light',
+  colorScheme: 'light dark',
   themeColor: '#123D32',
 }
 
@@ -196,12 +196,18 @@ export default async function RootLayout({
     areaServed: activeCities.length > 0 ? activeCities : fallbackCities,
   }
 
+  const themeBootstrapScript = `(function(){try{if(localStorage.getItem('nfas_theme')==='dark'){document.documentElement.classList.add('dark');document.documentElement.style.colorScheme='dark';}}catch(e){}})();`
+
   return (
     <html
       lang={locale}
       dir={dir}
+      suppressHydrationWarning
       className={`${tajawal.variable} ${cairo.variable} scroll-smooth`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootstrapScript }} />
+      </head>
       <body className="antialiased bg-[#F7F5EF] text-[#202923]">
         <script
           type="application/ld+json"
