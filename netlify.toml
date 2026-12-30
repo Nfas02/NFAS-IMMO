@@ -1,9 +1,12 @@
 [build]
-  command = "npm run build"
+  command = "npm ci && npm run build"
   publish = ".next"
 
 [build.environment]
   NODE_VERSION = "22"
+  NPM_FLAGS = "--no-audit --no-fund"
+  NETLIFY_USE_PNPM = "false"
+  COREPACK_ENABLE_STRICT = "0"
 
 [[plugins]]
   package = "@netlify/plugin-nextjs"
