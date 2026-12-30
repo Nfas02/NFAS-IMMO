@@ -57,6 +57,7 @@ import {
   resolveTransactionBadgeLabel,
 } from '@/lib/i18n-content'
 import { buildWhatsappUrl, formatMadPrice } from '@/lib/morocco'
+import { getResolvedLogo } from '@/lib/site-content'
 import type {
   AdminDashboardStats,
   Inquiry,
@@ -73,6 +74,7 @@ import type {
 } from '@/lib/types'
 import { usePlatform } from './PlatformProvider'
 import { AdminLocationsManager } from './admin/AdminLocationsManager'
+import { AdminSiteControlPanel } from './admin/AdminSiteControlPanel'
 import { AdminTaxonomyManager } from './admin/AdminTaxonomyManager'
 
 function AdminPickerLoading() {
@@ -219,7 +221,8 @@ export function AdminDashboardClient({
   initialAuth,
   initialData,
 }: AdminInitialProps = {}) {
-  const { locale, dir, t, setLocale, catalog, refreshCatalog } = usePlatform()
+  const { locale, dir, t, setLocale, catalog, refreshCatalog, refreshSettings } =
+    usePlatform()
   const [checkingAuth, setCheckingAuth] = useState(!initialAuth)
   const [authenticated, setAuthenticated] = useState(
     initialAuth?.authenticated ?? false,
@@ -292,9 +295,9 @@ export function AdminDashboardClient({
   const loadDashboardData = useCallback(async () => {
     try {
       const [propsRes, inqRes, setRes] = await Promise.all([
-        fetch('/api/admin/properties'),
-        fetch('/api/admin/inquiries'),
-        fetch('/api/settings'),
+        fetch('/api/admin/properties', { cache: 'no-store' }),
+        fetch('/api/admin/inquiries', { cache: 'no-store' }),
+        fetch('/api/settings', { cache: 'no-store' }),
       ])
       if (propsRes.ok) {
         const pData = (await propsRes.json()) as {
@@ -311,6 +314,9 @@ export function AdminDashboardClient({
       if (setRes.ok) {
         const sData = (await setRes.json()) as { settings: SiteSettings }
         setSettings(sData.settings)
+      }
+      if (!propsRes.ok || !inqRes.ok || !setRes.ok) {
+        setFeedback({ type: 'error', text: t.admin.messages.loadError })
       }
     } catch {
       setFeedback({ type: 'error', text: t.admin.messages.loadError })
@@ -1030,16 +1036,26 @@ export function AdminDashboardClient({
         ? { status: property.status === 'published' ? 'draft' : 'published' }
         : { featured: !property.featured }
 
-    const res = await fetch(`/api/admin/properties/${property.id}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-nfas-locale': locale,
-      },
-      body: JSON.stringify(body),
-    })
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/admin/properties/${property.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nfas-locale': locale,
+        },
+        body: JSON.stringify(body),
+      })
+      const data = (await res.json().catch(() => ({}))) as { error?: string }
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: data.error || t.admin.messages.propertySaveError,
+        })
+        return
+      }
       await loadDashboardData()
+    } catch {
+      setFeedback({ type: 'error', text: t.common.connectionError })
     }
   }
 
@@ -1066,16 +1082,33 @@ export function AdminDashboardClient({
   }
 
   async function handleInquiryStatus(id: string, status: InquiryStatus) {
-    const res = await fetch('/api/admin/inquiries', {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-nfas-locale': locale,
-      },
-      body: JSON.stringify({ id, status }),
-    })
-    if (res.ok) {
+    try {
+      const res = await fetch('/api/admin/inquiries', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nfas-locale': locale,
+        },
+        body: JSON.stringify({ id, status }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string
+        message?: string
+      }
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: data.error || t.admin.messages.connectError,
+        })
+        return
+      }
+      setFeedback({
+        type: 'success',
+        text: data.message || t.admin.messages.inquiryUpdated,
+      })
       await loadDashboardData()
+    } catch {
+      setFeedback({ type: 'error', text: t.common.connectionError })
     }
   }
 
@@ -1104,9 +1137,10 @@ export function AdminDashboardClient({
     }
   }
 
-  async function handleSaveSettings(e: FormEvent) {
-    e.preventDefault()
-    if (!settings) return
+  async function persistSettings(
+    nextSettings: SiteSettings,
+    customSuccessMessage?: string,
+  ): Promise<boolean> {
     setSavingSettings(true)
     setFeedback(null)
 
@@ -1117,23 +1151,44 @@ export function AdminDashboardClient({
           'Content-Type': 'application/json',
           'x-nfas-locale': locale,
         },
-        body: JSON.stringify(settings),
+        body: JSON.stringify(nextSettings),
       })
-      const data = (await res.json()) as { error?: string; message?: string }
+      const data = (await res.json()) as {
+        error?: string
+        message?: string
+        settings?: SiteSettings
+      }
       if (!res.ok) {
         setFeedback({
           type: 'error',
           text: data.error || t.admin.messages.settingsError,
         })
-      } else {
-        setFeedback({
-          type: 'success',
-          text: data.message || t.admin.messages.settingsSaved,
-        })
+        return false
       }
+      if (data.settings) {
+        setSettings(data.settings)
+      }
+      await refreshSettings()
+      setFeedback({
+        type: 'success',
+        text: customSuccessMessage || data.message || t.admin.messages.settingsSaved,
+      })
+      return true
+    } catch {
+      setFeedback({
+        type: 'error',
+        text: t.admin.messages.settingsError,
+      })
+      return false
     } finally {
       setSavingSettings(false)
     }
+  }
+
+  async function handleSaveSettings(e: FormEvent) {
+    e.preventDefault()
+    if (!settings) return
+    await persistSettings(settings)
   }
 
   function updateSettingsTranslation(
@@ -1335,9 +1390,21 @@ export function AdminDashboardClient({
       <header className="sticky top-0 z-30 bg-[#123D32] text-white border-b border-[#C6A052]/30">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <span className="flex size-9 items-center justify-center rounded-full border border-[#C6A052] text-base font-bold text-[#C6A052]">
-              {locale === 'ar' ? 'ن' : 'N'}
-            </span>
+            {(() => {
+              const adminLogo = getResolvedLogo(settings)
+              return adminLogo.url ? (
+                <img
+                  src={adminLogo.url}
+                  alt={adminLogo.alt}
+                  referrerPolicy="no-referrer"
+                  className="h-9 w-auto max-w-[140px] object-contain"
+                />
+              ) : (
+                <span className="flex size-9 items-center justify-center rounded-full border border-[#C6A052] text-base font-bold text-[#C6A052]">
+                  {locale === 'ar' ? 'ن' : 'N'}
+                </span>
+              )
+            })()}
             <div>
               <strong className="text-sm sm:text-base font-bold block">
                 {t.admin.headerBadge}
@@ -2081,9 +2148,10 @@ export function AdminDashboardClient({
         )}
 
         {tab === 'settings' && settings && (
+          <div className="space-y-6">
           <form
             onSubmit={(e) => void handleSaveSettings(e)}
-            className="rounded-2xl bg-white border border-[#E2DDD0] p-6 sm:p-8 space-y-5 max-w-3xl"
+            className="rounded-2xl bg-white border border-[#E2DDD0] p-6 sm:p-8 space-y-5 max-w-5xl"
           >
             <h2 className="text-lg font-bold text-[#123D32]">
               {t.admin.settings.heading}
@@ -2299,6 +2367,19 @@ export function AdminDashboardClient({
               {savingSettings ? t.common.saving : t.admin.settings.saveBtn}
             </button>
           </form>
+
+          <AdminSiteControlPanel
+            locale={locale}
+            settings={settings}
+            catalog={catalog}
+            adminEmail={adminEmail}
+            authMode={authMode}
+            onChangeSettings={setSettings}
+            onPersistSettings={persistSettings}
+            onAdminEmailChanged={setAdminEmail}
+            onNotify={(type, text) => setFeedback({ type, text })}
+          />
+          </div>
         )}
       </main>
 

@@ -1,3 +1,4 @@
+import { revalidatePath } from 'next/cache'
 import { type NextRequest, NextResponse } from 'next/server'
 import { getApiMessages } from '@/lib/api-messages'
 import { getAuthenticatedAdmin } from '@/lib/auth'
@@ -42,6 +43,7 @@ export async function PATCH(
       return NextResponse.json({ error: msg.propertyNotFound }, { status: 404 })
     }
 
+    revalidatePath('/', 'layout')
     return NextResponse.json({
       property,
       message: msg.propertyUpdated,
@@ -82,6 +84,7 @@ export async function DELETE(
     if (!deleted) {
       return NextResponse.json({ error: msg.propertyNotFound }, { status: 404 })
     }
+    revalidatePath('/', 'layout')
     return NextResponse.json({ message: msg.propertyDeleted })
   } catch (error) {
     if (error instanceof DatabaseConfigurationError) {

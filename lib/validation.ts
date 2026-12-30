@@ -1,6 +1,11 @@
 import { DEFAULT_LOCATIONS, canonicalizePropertyLocation } from './catalog-defaults'
 import { validatePropertySpecifications } from './specifications'
+import {
+  isSafeLinkHref,
+  isSafeMediaUrl,
+} from './site-content'
 import type {
+  FooterPropertyLink,
   InquiryType,
   Locale,
   LocationNode,
@@ -9,7 +14,11 @@ import type {
   Property,
   PropertyStatus,
   PropertyTranslations,
+  SiteConfig,
+  SiteMediaAsset,
+  SiteMediaConfig,
   SiteSettingsTranslations,
+  SiteTextOverrides,
   TransactionType,
 } from './types'
 
@@ -73,6 +82,156 @@ export function sanitizePropertyTranslations(
   return out
 }
 
+const SITE_TEXT_OVERRIDE_KEYS: Array<keyof SiteTextOverrides> = [
+  'hero_regions_line',
+  'hero_discover_cta',
+  'hero_contact_cta',
+  'featured_eyebrow',
+  'featured_title',
+  'featured_view_all',
+  'about_eyebrow',
+  'about_title',
+  'about_body',
+  'owner_eyebrow',
+  'owner_title',
+  'owner_subtitle',
+  'contact_eyebrow',
+  'contact_title',
+  'contact_subtitle',
+  'footer_description',
+  'footer_property_heading',
+]
+
+function sanitizeMediaAsset(input: unknown): SiteMediaAsset | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const obj = input as Record<string, unknown>
+  const rawUrl = typeof obj.url === 'string' ? obj.url.trim() : ''
+  const url = isSafeMediaUrl(rawUrl) ? rawUrl.slice(0, 600) : ''
+  const alt_ar = sanitizeText(obj.alt_ar, 180)
+  const alt_fr = sanitizeText(obj.alt_fr, 180)
+  const alt_en = sanitizeText(obj.alt_en, 180)
+  const caption_ar = sanitizeText(obj.caption_ar, 260)
+  const caption_fr = sanitizeText(obj.caption_fr, 260)
+  const caption_en = sanitizeText(obj.caption_en, 260)
+
+  if (!url && !alt_ar && !alt_fr && !alt_en && !caption_ar && !caption_fr && !caption_en) {
+    return undefined
+  }
+  return {
+    url,
+    ...(alt_ar ? { alt_ar } : {}),
+    ...(alt_fr ? { alt_fr } : {}),
+    ...(alt_en ? { alt_en } : {}),
+    ...(caption_ar ? { caption_ar } : {}),
+    ...(caption_fr ? { caption_fr } : {}),
+    ...(caption_en ? { caption_en } : {}),
+  }
+}
+
+export function sanitizeSiteConfig(input: unknown): SiteConfig | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const raw = input as Record<string, unknown>
+  const out: SiteConfig = {}
+
+  if (typeof raw.logo_url === 'string') {
+    const trimmed = raw.logo_url.trim()
+    out.logo_url = trimmed && isSafeMediaUrl(trimmed) ? trimmed.slice(0, 600) : ''
+  }
+  if (typeof raw.logo_alt === 'string') {
+    const alt = sanitizeText(raw.logo_alt, 140)
+    if (alt) out.logo_alt = alt
+  }
+
+  if (raw.media && typeof raw.media === 'object' && !Array.isArray(raw.media)) {
+    const rawMedia = raw.media as Record<string, unknown>
+    const media: SiteMediaConfig = {}
+    const hero = sanitizeMediaAsset(rawMedia.hero)
+    const about = sanitizeMediaAsset(rawMedia.about)
+    const defaultProp = sanitizeMediaAsset(rawMedia.default_property)
+    if (hero) media.hero = hero
+    if (about) media.about = about
+    if (defaultProp) media.default_property = defaultProp
+    if (Object.keys(media).length > 0) {
+      out.media = media
+    }
+  }
+
+  if (typeof raw.footer_links_customized === 'boolean') {
+    out.footer_links_customized = raw.footer_links_customized
+  }
+
+  if (Array.isArray(raw.footer_property_links)) {
+    const links: FooterPropertyLink[] = []
+    for (let i = 0; i < raw.footer_property_links.length && links.length < 24; i++) {
+      const entry = raw.footer_property_links[i]
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+      const obj = entry as Record<string, unknown>
+      const label_ar = sanitizeText(obj.label_ar, 80)
+      const label_fr = sanitizeText(obj.label_fr, 80)
+      const label_en = sanitizeText(obj.label_en, 80)
+      if (!label_ar && !label_fr && !label_en) continue
+      const rawId = sanitizeText(obj.id, 64).replace(/[^a-zA-Z0-9_-]/g, '')
+      const typeCodeRaw = sanitizeText(obj.type_code, 64).toLowerCase()
+      const type_code = /^[a-z0-9_]{2,64}$/.test(typeCodeRaw) ? typeCodeRaw : undefined
+      const rawHref = typeof obj.href === 'string' ? obj.href.trim() : ''
+      const href = rawHref && isSafeLinkHref(rawHref) ? rawHref.slice(0, 300) : undefined
+      const sortOrderNum = Number(obj.sort_order)
+      const sort_order =
+        Number.isInteger(sortOrderNum) && sortOrderNum >= 0 && sortOrderNum <= 9999
+          ? sortOrderNum
+          : i + 1
+
+      links.push({
+        id: rawId || `footer-link-${i + 1}`,
+        label_ar: label_ar || label_fr || label_en,
+        ...(label_fr ? { label_fr } : {}),
+        ...(label_en ? { label_en } : {}),
+        ...(type_code ? { type_code } : {}),
+        ...(href ? { href } : {}),
+        is_active: obj.is_active !== false,
+        sort_order,
+      })
+    }
+    out.footer_property_links = links
+  }
+
+  if (raw.visible_property_type_codes === null) {
+    out.visible_property_type_codes = null
+  } else if (Array.isArray(raw.visible_property_type_codes)) {
+    const codes = Array.from(
+      new Set(
+        raw.visible_property_type_codes
+          .map((c) => sanitizeText(c, 64).toLowerCase())
+          .filter((c) => /^[a-z0-9_]{2,64}$/.test(c)),
+      ),
+    ).slice(0, 60)
+    out.visible_property_type_codes = codes.length > 0 ? codes : null
+  }
+
+  if (raw.content && typeof raw.content === 'object' && !Array.isArray(raw.content)) {
+    const rawContent = raw.content as Record<string, unknown>
+    const contentOut: Partial<Record<Locale, SiteTextOverrides>> = {}
+    for (const loc of ['ar', 'fr', 'en'] as const) {
+      const bucket = rawContent[loc]
+      if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) continue
+      const obj = bucket as Record<string, unknown>
+      const cleaned: SiteTextOverrides = {}
+      for (const key of SITE_TEXT_OVERRIDE_KEYS) {
+        const val = sanitizeText(obj[key], key === 'about_body' || key === 'footer_description' ? 600 : 220)
+        if (val) cleaned[key] = val
+      }
+      if (Object.keys(cleaned).length > 0) {
+        contentOut[loc] = cleaned
+      }
+    }
+    if (Object.keys(contentOut).length > 0) {
+      out.content = contentOut
+    }
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 export function sanitizeSiteSettingsTranslations(
   input: unknown,
 ): SiteSettingsTranslations {
@@ -110,6 +269,11 @@ export function sanitizeSiteSettingsTranslations(
         ...(seo_description ? { seo_description } : {}),
       }
     }
+  }
+
+  const siteConfig = sanitizeSiteConfig(raw.site_config)
+  if (siteConfig) {
+    out.site_config = siteConfig
   }
 
   return out

@@ -1,3 +1,4 @@
+import { revalidatePath } from 'next/cache'
 import { type NextRequest, NextResponse } from 'next/server'
 import { getApiMessages } from '@/lib/api-messages'
 import { getAuthenticatedAdmin } from '@/lib/auth'
@@ -63,6 +64,7 @@ export async function POST(request: NextRequest) {
       },
       locale,
     )
+    revalidatePath('/', 'layout')
     return NextResponse.json(
       { property, message: msg.propertyCreated },
       { status: 201 },

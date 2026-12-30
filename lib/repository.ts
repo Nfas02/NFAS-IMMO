@@ -12,6 +12,7 @@ import {
 } from './catalog-defaults'
 import { getAdminCatalog, getPublicCatalog } from './catalog-repository'
 import { isValidCoordinatePair } from './geo'
+import { atomicWriteJsonFile, isNotFoundError } from './local-store-io'
 import {
   computeListingExpiryIso,
   isListingExpired,
@@ -103,6 +104,17 @@ export class PropertyLocationConflictError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'PropertyLocationConflictError'
+  }
+}
+
+export class DatabaseSchemaMigrationError extends Error {
+  readonly code = 'MISSING_TRANSLATIONS_COLUMN'
+  readonly status = 409
+  constructor(
+    message = 'عمود translations غير موجود في جدول site_settings داخل Supabase. يرجى تشغيل الملف supabase/migrations/006_phase2_multilingual_i18n.sql في Supabase SQL Editor ثم إعادة المحاولة.',
+  ) {
+    super(message)
+    this.name = 'DatabaseSchemaMigrationError'
   }
 }
 
@@ -497,18 +509,20 @@ async function readLocalStore(): Promise<LocalStoreData> {
       enrichLegacyLocalProperty(p, locations),
     )
     return parsed
-  } catch {
+  } catch (err) {
+    if (!isNotFoundError(err)) {
+      console.error('Failed to read local store without overwriting:', err)
+      throw err
+    }
     const initial = buildInitialLocalStore()
-    await fs.mkdir(DATA_DIR, { recursive: true })
-    await fs.writeFile(STORE_PATH, JSON.stringify(initial, null, 2), 'utf8')
+    await atomicWriteJsonFile(STORE_PATH, initial)
     return initial
   }
 }
 
 async function writeLocalStore(data: LocalStoreData): Promise<void> {
   assertPersistenceReady()
-  await fs.mkdir(DATA_DIR, { recursive: true })
-  await fs.writeFile(STORE_PATH, JSON.stringify(data, null, 2), 'utf8')
+  await atomicWriteJsonFile(STORE_PATH, data)
 }
 
 function mapSupabaseProperty(row: Record<string, unknown>): Property {
@@ -2432,11 +2446,20 @@ export async function updateSiteSettingsAdmin(
       .select('*')
       .single()
 
+    const hasTranslationsPayload = Boolean(
+      partial.translations &&
+        typeof partial.translations === 'object' &&
+        Object.keys(partial.translations).length > 0,
+    )
+
     if (
       error &&
       isMissingTranslationsColumnError(error) &&
       'translations' in upsertPayload
     ) {
+      if (hasTranslationsPayload) {
+        throw new DatabaseSchemaMigrationError()
+      }
       delete upsertPayload.translations
       const retry = await client
         .from('site_settings')
@@ -2448,7 +2471,16 @@ export async function updateSiteSettingsAdmin(
     }
 
     if (error) throw new Error(error.message)
-    return data as SiteSettings
+    const raw = data as Record<string, unknown>
+    return {
+      ...(raw as unknown as SiteSettings),
+      translations:
+        raw.translations && typeof raw.translations === 'object'
+          ? (sanitizeSiteSettingsTranslations(
+              raw.translations,
+            ) as SiteSettingsTranslations)
+          : undefined,
+    }
   }
   const store = await readLocalStore()
   store.settings = {

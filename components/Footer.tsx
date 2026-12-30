@@ -5,19 +5,38 @@ import { Mail, MapPin, MessageCircle, Phone } from 'lucide-react'
 import { localizePath } from '@/lib/i18n'
 import {
   getLocalizedSiteSettings,
-  getLocalizedTaxonomyName,
 } from '@/lib/i18n-content'
 import { buildWhatsappUrl } from '@/lib/morocco'
+import {
+  getFooterLinkHref,
+  getFooterLinkLabel,
+  getResolvedFooterPropertyLinks,
+  getResolvedLogo,
+  getTextOverride,
+} from '@/lib/site-content'
 import { usePlatform } from './PlatformProvider'
 
 export function Footer() {
-  const { locale, t, settings, catalog } = usePlatform()
+  const { locale, t, settings } = usePlatform()
   const localizedSettings = getLocalizedSiteSettings(settings, locale)
+  const logo = getResolvedLogo(settings)
   const whatsappHref = buildWhatsappUrl(
     settings.whatsapp || settings.phone,
     t.overlays.whatsappGreeting,
   )
-  const footerPropertyTypes = catalog.propertyTypes.slice(0, 6)
+  const footerPropertyLinks = getResolvedFooterPropertyLinks(settings)
+  const footerDescription = getTextOverride(
+    settings,
+    locale,
+    'footer_description',
+    t.footer.defaultDescription,
+  )
+  const footerPropertyHeading = getTextOverride(
+    settings,
+    locale,
+    'footer_property_heading',
+    t.search.typeLabel,
+  )
 
   return (
     <footer className="bg-[#0C2D26] text-white border-t border-[#C6A052]/25">
@@ -28,15 +47,24 @@ export function Footer() {
               href={localizePath('/', locale)}
               className="inline-flex items-center gap-3"
             >
-              <span className="flex size-10 items-center justify-center rounded-full border border-[#C6A052] text-lg font-bold text-[#C6A052]">
-                {locale === 'ar' ? 'ن' : 'N'}
-              </span>
+              {logo.url ? (
+                <img
+                  src={logo.url}
+                  alt={logo.alt}
+                  referrerPolicy="no-referrer"
+                  className="h-10 w-auto max-w-[140px] rounded-md object-contain"
+                />
+              ) : (
+                <span className="flex size-10 items-center justify-center rounded-full border border-[#C6A052] text-lg font-bold text-[#C6A052]">
+                  {locale === 'ar' ? 'ن' : 'N'}
+                </span>
+              )}
               <span className="text-xl font-bold tracking-wide text-white">
                 {localizedSettings.agency_name || t.brandName}
               </span>
             </Link>
             <p className="text-sm leading-7 text-white/75">
-              {t.footer.defaultDescription}
+              {footerDescription}
             </p>
           </div>
 
@@ -88,26 +116,41 @@ export function Footer() {
             </ul>
           </div>
 
-          <div>
-            <h3 className="text-sm font-bold text-[#C6A052] mb-4">
-              {t.search.typeLabel}
-            </h3>
-            <ul className="space-y-2.5 text-sm text-white/80">
-              {footerPropertyTypes.map((type) => (
-                <li key={type.id}>
-                  <Link
-                    href={localizePath(
-                      `/properties?type=${encodeURIComponent(type.code)}`,
-                      locale,
-                    )}
-                    className="hover:text-[#C6A052] transition-colors"
-                  >
-                    {getLocalizedTaxonomyName(type, 'property_types', locale)}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
+          {footerPropertyLinks.length > 0 && (
+            <div>
+              <h3 className="text-sm font-bold text-[#C6A052] mb-4">
+                {footerPropertyHeading}
+              </h3>
+              <ul className="space-y-2.5 text-sm text-white/80">
+                {footerPropertyLinks.map((link) => {
+                  const href = getFooterLinkHref(link)
+                  const isExternal = /^https?:\/\//i.test(href)
+                  const label = getFooterLinkLabel(link, locale)
+                  return (
+                    <li key={link.id}>
+                      {isExternal ? (
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="hover:text-[#C6A052] transition-colors"
+                        >
+                          {label}
+                        </a>
+                      ) : (
+                        <Link
+                          href={localizePath(href, locale)}
+                          className="hover:text-[#C6A052] transition-colors"
+                        >
+                          {label}
+                        </Link>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
 
           <div>
             <h3 className="text-sm font-bold text-[#C6A052] mb-4">

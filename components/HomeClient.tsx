@@ -1,6 +1,5 @@
 'use client'
 
-import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
@@ -22,6 +21,7 @@ import {
 } from '@/lib/i18n-content'
 import { localizePath } from '@/lib/i18n'
 import { buildWhatsappUrl } from '@/lib/morocco'
+import { getResolvedMedia, getTextOverride } from '@/lib/site-content'
 import type {
   InquiryType,
   MapPropertiesResponse,
@@ -57,16 +57,40 @@ export function HomeClient({
   testimonials,
 }: HomeClientProps) {
   const router = useRouter()
-  const { locale, t } = usePlatform()
+  const { locale, t, settings: liveSettings } = usePlatform()
   const [filters, setFilters] = useState<FilterValues>(EMPTY_FILTER_VALUES)
   const [contactKey, setContactKey] = useState(0)
   const [contactDefaultType, setContactDefaultType] =
     useState<InquiryType>('general')
 
-  const localizedSettings = getLocalizedSiteSettings(settings, locale)
+  const activeSettings = liveSettings?.updated_at ? liveSettings : settings
+  const localizedSettings = getLocalizedSiteSettings(activeSettings, locale)
+  const heroMedia = getResolvedMedia(activeSettings, 'hero', locale, t.hero.imageAlt)
+  const aboutMedia = getResolvedMedia(activeSettings, 'about', locale, t.about.imageAlt)
   const localizedTestimonials = testimonials.map((item) =>
     getLocalizedTestimonial(item, locale),
   )
+
+  const heroRegionsLine = getTextOverride(activeSettings, locale, 'hero_regions_line', t.hero.regionsLine)
+  const heroDiscoverCta = getTextOverride(activeSettings, locale, 'hero_discover_cta', t.hero.discoverCta)
+  const heroContactCta = getTextOverride(activeSettings, locale, 'hero_contact_cta', t.hero.contactCta)
+  const featuredEyebrow = getTextOverride(activeSettings, locale, 'featured_eyebrow', t.featured.eyebrow)
+  const featuredTitle = getTextOverride(activeSettings, locale, 'featured_title', t.featured.title)
+  const featuredViewAll = getTextOverride(activeSettings, locale, 'featured_view_all', t.featured.viewAll)
+  const aboutEyebrow = getTextOverride(activeSettings, locale, 'about_eyebrow', t.about.eyebrow)
+  const aboutTitle = getTextOverride(activeSettings, locale, 'about_title', t.about.title)
+  const aboutBody = getTextOverride(
+    activeSettings,
+    locale,
+    'about_body',
+    t.about.bodyTemplate.replace('{agency}', localizedSettings.agency_name || 'NFAS IMMO'),
+  )
+  const ownerEyebrow = getTextOverride(activeSettings, locale, 'owner_eyebrow', t.ownerCta.eyebrow)
+  const ownerTitle = getTextOverride(activeSettings, locale, 'owner_title', t.ownerCta.title)
+  const ownerSubtitle = getTextOverride(activeSettings, locale, 'owner_subtitle', t.ownerCta.subtitle)
+  const contactEyebrow = getTextOverride(activeSettings, locale, 'contact_eyebrow', t.contact.eyebrow)
+  const contactTitle = getTextOverride(activeSettings, locale, 'contact_title', t.contact.title)
+  const contactSubtitle = getTextOverride(activeSettings, locale, 'contact_subtitle', t.contact.subtitle)
 
   const whatsappHref = buildWhatsappUrl(
     localizedSettings.whatsapp || localizedSettings.phone,
@@ -104,14 +128,11 @@ export function HomeClient({
           className="relative bg-[#0C2D26] text-white overflow-hidden"
         >
           <div className="absolute inset-0">
-            <Image
-              src="/images/hero-villa.jpg"
-              alt={t.hero.imageAlt}
-              fill
-              priority
-              sizes="100vw"
+            <img
+              src={heroMedia.url}
+              alt={heroMedia.alt}
               referrerPolicy="no-referrer"
-              className="object-cover"
+              className="h-full w-full object-cover"
             />
             <div
               aria-hidden="true"
@@ -122,7 +143,7 @@ export function HomeClient({
           <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 pt-20 pb-16 lg:pt-28 lg:pb-24">
             <div className="max-w-2xl space-y-6">
               <p className="text-sm font-semibold text-[#C6A052]">
-                {t.hero.regionsLine}
+                {heroRegionsLine}
               </p>
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold leading-[1.2] text-balance">
                 {localizedSettings.hero_title || t.hero.defaultTitle}
@@ -136,16 +157,19 @@ export function HomeClient({
                   href={propertiesPath}
                   className="inline-flex items-center gap-2 rounded-xl bg-[#C6A052] px-6 py-3.5 text-sm font-bold text-[#0C2D26] hover:bg-[#d4b064] transition-colors whitespace-nowrap"
                 >
-                  <span>{t.hero.discoverCta}</span>
+                  <span>{heroDiscoverCta}</span>
                   <ArrowLeft className="size-4 ltr:rotate-180" />
                 </Link>
                 <a
                   href="#contact"
                   className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3.5 text-sm font-bold text-white hover:bg-white/20 transition-colors whitespace-nowrap"
                 >
-                  <span>{t.hero.contactCta}</span>
+                  <span>{heroContactCta}</span>
                 </a>
               </div>
+              {heroMedia.caption && (
+                <p className="text-xs text-white/75 pt-1">{heroMedia.caption}</p>
+              )}
             </div>
 
             <div className="mt-12">
@@ -168,17 +192,17 @@ export function HomeClient({
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
             <div className="space-y-2">
               <p className="text-xs font-bold text-[#9B7732]">
-                {t.featured.eyebrow}
+                {featuredEyebrow}
               </p>
               <h2 className="text-3xl sm:text-4xl font-bold text-[#123D32]">
-                {t.featured.title}
+                {featuredTitle}
               </h2>
             </div>
             <Link
               href={propertiesPath}
               className="inline-flex items-center gap-2 text-sm font-bold text-[#123D32] hover:text-[#C6A052] transition-colors whitespace-nowrap"
             >
-              <span>{t.featured.viewAll}</span>
+              <span>{featuredViewAll}</span>
               <ArrowLeft className="size-4 ltr:rotate-180" />
             </Link>
           </div>
@@ -208,30 +232,32 @@ export function HomeClient({
         <section id="about" className="bg-white border-y border-[#E2DDD0] py-20">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-10">
             <div className="grid gap-12 lg:grid-cols-12 items-center">
-              <div className="lg:col-span-5 relative aspect-[4/3] rounded-2xl overflow-hidden border border-[#E2DDD0] bg-[#ECE8DD]">
-                <Image
-                  src="/images/about-interior.jpg"
-                  alt={t.about.imageAlt}
-                  fill
-                  sizes="(max-width: 1024px) 100vw, 42vw"
-                  referrerPolicy="no-referrer"
-                  className="object-cover"
-                />
-              </div>
+              <figure className="lg:col-span-5 space-y-2">
+                <div className="relative aspect-[4/3] rounded-2xl overflow-hidden border border-[#E2DDD0] bg-[#ECE8DD]">
+                  <img
+                    src={aboutMedia.url}
+                    alt={aboutMedia.alt}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                {aboutMedia.caption && (
+                  <figcaption className="text-xs text-[#58655E] px-1">
+                    {aboutMedia.caption}
+                  </figcaption>
+                )}
+              </figure>
 
               <div className="lg:col-span-7 space-y-6">
                 <div className="space-y-3">
                   <p className="text-xs font-bold text-[#9B7732]">
-                    {t.about.eyebrow}
+                    {aboutEyebrow}
                   </p>
                   <h2 className="text-3xl sm:text-4xl font-bold text-[#123D32] text-balance">
-                    {t.about.title}
+                    {aboutTitle}
                   </h2>
                   <p className="text-base leading-8 text-[#58655E]">
-                    {t.about.bodyTemplate.replace(
-                      '{agency}',
-                      localizedSettings.agency_name || 'NFAS IMMO',
-                    )}
+                    {aboutBody}
                   </p>
                 </div>
 
@@ -265,13 +291,13 @@ export function HomeClient({
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-8">
             <div className="space-y-2 max-w-2xl">
               <p className="text-xs font-bold text-[#C6A052]">
-                {t.ownerCta.eyebrow}
+                {ownerEyebrow}
               </p>
               <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-balance">
-                {t.ownerCta.title}
+                {ownerTitle}
               </h2>
               <p className="text-sm sm:text-base text-white/80 leading-7">
-                {t.ownerCta.subtitle}
+                {ownerSubtitle}
               </p>
             </div>
 
@@ -350,13 +376,13 @@ export function HomeClient({
             <div className="lg:col-span-5 space-y-6">
               <div className="space-y-2">
                 <p className="text-xs font-bold text-[#9B7732]">
-                  {t.contact.eyebrow}
+                  {contactEyebrow}
                 </p>
                 <h2 className="text-3xl font-bold text-[#123D32]">
-                  {t.contact.title}
+                  {contactTitle}
                 </h2>
                 <p className="text-sm leading-7 text-[#58655E]">
-                  {t.contact.subtitle}
+                  {contactSubtitle}
                 </p>
               </div>
 

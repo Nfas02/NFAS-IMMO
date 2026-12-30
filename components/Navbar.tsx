@@ -12,6 +12,7 @@ import {
 } from '@/lib/i18n'
 import { getLocalizedSiteSettings } from '@/lib/i18n-content'
 import { buildWhatsappUrl } from '@/lib/morocco'
+import { getResolvedLogo } from '@/lib/site-content'
 import { usePlatform } from './PlatformProvider'
 
 export function Navbar() {
@@ -31,6 +32,7 @@ export function Navbar() {
   } = usePlatform()
 
   const localizedSettings = getLocalizedSiteSettings(settings, locale)
+  const logo = getResolvedLogo(settings)
   const { pathname: normalizedPathname } = stripLocalePrefix(pathname)
 
   const navLinks = [
@@ -64,9 +66,18 @@ export function Navbar() {
           href={localizePath('/', locale)}
           className="flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#C6A052]"
         >
-          <span className="flex size-9 sm:size-10 items-center justify-center rounded-full border border-[#C6A052] text-base sm:text-lg font-bold text-[#C6A052]">
-            {locale === 'ar' ? 'ن' : 'N'}
-          </span>
+          {logo.url ? (
+            <img
+              src={logo.url}
+              alt={logo.alt}
+              referrerPolicy="no-referrer"
+              className="h-9 sm:h-10 w-auto max-w-[120px] rounded-md object-contain"
+            />
+          ) : (
+            <span className="flex size-9 sm:size-10 items-center justify-center rounded-full border border-[#C6A052] text-base sm:text-lg font-bold text-[#C6A052]">
+              {locale === 'ar' ? 'ن' : 'N'}
+            </span>
+          )}
           <span className="text-base sm:text-lg font-bold tracking-wide text-white">
             {localizedSettings.agency_name || t.brandName}
           </span>

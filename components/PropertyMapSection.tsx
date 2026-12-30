@@ -36,6 +36,7 @@ import {
 } from '@/lib/i18n-content'
 import { localizePath } from '@/lib/i18n'
 import { formatPropertyPrice } from '@/lib/morocco'
+import { getResolvedMedia, getVisiblePropertyTypes } from '@/lib/site-content'
 import type {
   Locale,
   MapPropertiesResponse,
@@ -156,7 +157,12 @@ export function PropertyMapSection({
   initialData: MapPropertiesResponse
 }) {
   const router = useRouter()
-  const { locale, t, catalog } = usePlatform()
+  const { locale, t, catalog, settings } = usePlatform()
+  const visiblePropertyTypes = useMemo(
+    () => getVisiblePropertyTypes(catalog.propertyTypes, settings),
+    [catalog.propertyTypes, settings],
+  )
+  const defaultPropertyImage = getResolvedMedia(settings, 'default_property', locale, '').url
   const [filters, setFilters] = useState<MapFilterState>(EMPTY_MAP_FILTERS)
   const [data, setData] = useState<MapPropertiesResponse>(initialData)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -509,7 +515,7 @@ export function PropertyMapSection({
                 className="bg-transparent text-sm font-medium text-[#202923] outline-none"
               >
                 <option value="">{t.map.allTypes}</option>
-                {catalog.propertyTypes.map((pt) => (
+                {visiblePropertyTypes.map((pt) => (
                   <option key={pt.id} value={pt.code}>
                     {getLocalizedTaxonomyName(pt, 'property_types', locale)}
                   </option>
@@ -776,10 +782,11 @@ export function PropertyMapSection({
                         <div className="relative size-18 rounded-lg overflow-hidden shrink-0 bg-[#ECE8DD]">
                           <Image
                             src={
-                              item.cover_image || '/images/villa-benslimane.jpg'
+                              item.cover_image || defaultPropertyImage
                             }
                             alt={item.title}
                             fill
+                            unoptimized={!(item.cover_image || defaultPropertyImage).startsWith('/')}
                             sizes="72px"
                             referrerPolicy="no-referrer"
                             className="object-cover"

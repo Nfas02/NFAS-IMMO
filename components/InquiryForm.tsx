@@ -24,6 +24,7 @@ import {
   getLocalizedTaxonomyName,
 } from '@/lib/i18n-content'
 import { buildWhatsappUrl } from '@/lib/morocco'
+import { getVisiblePropertyTypes } from '@/lib/site-content'
 import type { InquiryType } from '@/lib/types'
 import { usePlatform } from './PlatformProvider'
 
@@ -76,8 +77,12 @@ export function InquiryForm({
     () => getLocationsByType(catalog.locations, 'region'),
     [catalog.locations],
   )
+  const visiblePropertyTypes = useMemo(
+    () => getVisiblePropertyTypes(catalog.propertyTypes, settings),
+    [catalog.propertyTypes, settings],
+  )
   const defaultPropertyTypeLabel =
-    catalog.propertyTypes[0]?.name_ar || 'فيلا'
+    visiblePropertyTypes[0]?.name_ar || catalog.propertyTypes[0]?.name_ar || 'فيلا'
 
   const [customerName, setCustomerName] = useState('')
   const [phone, setPhone] = useState('')
@@ -485,7 +490,7 @@ export function InquiryForm({
                 onChange={(e) => setPropertyType(e.target.value)}
                 className="w-full rounded-xl border border-[#E2DDD0] bg-white px-3 py-2.5 text-sm text-[#202923] outline-none focus:border-[#123D32]"
               >
-                {catalog.propertyTypes.map((pt) => (
+                {visiblePropertyTypes.map((pt) => (
                   <option key={pt.id} value={pt.name_ar}>
                     {getLocalizedTaxonomyName(pt, 'property_types', locale)}
                   </option>

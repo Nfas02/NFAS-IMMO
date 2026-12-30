@@ -1,3 +1,4 @@
+import { revalidatePath } from 'next/cache'
 import { type NextRequest, NextResponse } from 'next/server'
 import { getApiMessages } from '@/lib/api-messages'
 import { getAuthenticatedAdmin } from '@/lib/auth'
@@ -107,6 +108,7 @@ export async function POST(request: NextRequest) {
       locale,
     )
 
+    revalidatePath('/', 'layout')
     return NextResponse.json(
       { item, kind, message: msg.taxonomyAdded },
       { status: 201 },
@@ -159,6 +161,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: msg.taxonomyNotFound }, { status: 404 })
     }
 
+    revalidatePath('/', 'layout')
     return NextResponse.json({
       item,
       kind,
@@ -215,6 +218,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: msg.taxonomyNotFound }, { status: 404 })
     }
 
+    revalidatePath('/', 'layout')
     return NextResponse.json({
       deleted: true,
       message: msg.taxonomyDeleted,

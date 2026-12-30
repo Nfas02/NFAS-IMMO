@@ -125,3 +125,65 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: msg.uploadFailed }, { status: 500 })
   }
 }
+
+export async function DELETE(request: NextRequest) {
+  const msg = getApiMessages(getApiRequestLocale(request))
+  if (!verifySameOrigin(request)) {
+    return NextResponse.json({ error: msg.forbidden }, { status: 403 })
+  }
+
+  const admin = await getAuthenticatedAdmin()
+  if (!admin) {
+    return NextResponse.json({ error: msg.unauthorized }, { status: 401 })
+  }
+
+  try {
+    const body = (await request.json()) as { url?: unknown }
+    const rawUrl = typeof body.url === 'string' ? body.url.trim() : ''
+    if (!rawUrl) {
+      return NextResponse.json({ deleted: false }, { status: 400 })
+    }
+
+    const env = getSupabaseEnv()
+    if (env.configured && rawUrl.startsWith('https://')) {
+      const marker = '/storage/v1/object/public/property-images/'
+      const idx = rawUrl.indexOf(marker)
+      if (idx !== -1) {
+        const storagePath = decodeURIComponent(rawUrl.slice(idx + marker.length)).split('?')[0]
+        if (
+          storagePath &&
+          !storagePath.includes('..') &&
+          !storagePath.includes('\\') &&
+          (storagePath.startsWith('properties/') || storagePath.startsWith('branding/'))
+        ) {
+          const supabaseAdmin = createSupabaseAdminClient()
+          if (supabaseAdmin) {
+            await supabaseAdmin.storage.from('property-images').remove([storagePath])
+          }
+        }
+      }
+      return NextResponse.json({ deleted: true })
+    }
+
+    if (rawUrl.startsWith('/uploads/')) {
+      if (!isLocalDemoAllowed()) {
+        return NextResponse.json({ error: msg.uploadProdDisabled }, { status: 503 })
+      }
+      const fileName = path.basename(rawUrl)
+      if (/^[a-zA-Z0-9._-]+$/.test(fileName)) {
+        const uploadsDir = path.resolve(process.cwd(), 'public', 'uploads')
+        const target = path.resolve(uploadsDir, fileName)
+        if (target.startsWith(uploadsDir + path.sep)) {
+          await fs.unlink(target).catch(() => undefined)
+        }
+      }
+      return NextResponse.json({ deleted: true })
+    }
+
+    return NextResponse.json({ deleted: false })
+  } catch (error) {
+    console.error('DELETE /api/upload failed:', error)
+    return NextResponse.json({ deleted: false }, { status: 500 })
+  }
+}
+

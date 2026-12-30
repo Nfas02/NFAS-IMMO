@@ -15,6 +15,7 @@ import {
   buildPropertyWhatsappMessage,
   buildWhatsappUrl,
 } from '@/lib/morocco'
+import { getResolvedMedia } from '@/lib/site-content'
 import type { Property } from '@/lib/types'
 import { usePlatform } from './PlatformProvider'
 
@@ -25,9 +26,10 @@ export function PropertyGalleryClient({
   images: string[]
   title: string
 }) {
-  const { t } = usePlatform()
+  const { t, settings, locale } = usePlatform()
+  const fallbackImage = getResolvedMedia(settings, 'default_property', locale, title).url
   const safeImages =
-    images.length > 0 ? images : ['/images/villa-benslimane.jpg']
+    images.length > 0 ? images : [fallbackImage]
   const [index, setIndex] = useState(0)
 
   const prev = () =>
@@ -42,6 +44,7 @@ export function PropertyGalleryClient({
           alt={`${title} — ${t.propertyDetail.imageWord} ${index + 1}`}
           fill
           priority
+          unoptimized={!safeImages[index].startsWith('/')}
           sizes="(max-width: 1024px) 100vw, 65vw"
           referrerPolicy="no-referrer"
           className="object-cover"

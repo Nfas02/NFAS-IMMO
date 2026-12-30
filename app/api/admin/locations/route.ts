@@ -1,3 +1,4 @@
+import { revalidatePath } from 'next/cache'
 import { type NextRequest, NextResponse } from 'next/server'
 import { getApiMessages } from '@/lib/api-messages'
 import { getAuthenticatedAdmin } from '@/lib/auth'
@@ -59,6 +60,7 @@ export async function POST(request: NextRequest) {
     }
 
     const location = await createLocationAdmin(validated.data, locale)
+    revalidatePath('/', 'layout')
     return NextResponse.json(
       { location, message: msg.locationAdded },
       { status: 201 },
@@ -110,6 +112,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: msg.locationNotFound }, { status: 404 })
     }
 
+    revalidatePath('/', 'layout')
     return NextResponse.json({
       location,
       message: msg.locationUpdated,
@@ -162,6 +165,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: msg.locationNotFound }, { status: 404 })
     }
 
+    revalidatePath('/', 'layout')
     return NextResponse.json({
       deleted: true,
       message: msg.locationDeleted,

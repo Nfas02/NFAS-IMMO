@@ -12,6 +12,7 @@ import {
   getLocalizedLocationName,
   getLocalizedTaxonomyName,
 } from '@/lib/i18n-content'
+import { getVisiblePropertyTypes } from '@/lib/site-content'
 import { usePlatform } from './PlatformProvider'
 
 export interface FilterValues {
@@ -63,8 +64,12 @@ export function SearchFilterBar({
   onReset,
   compact = false,
 }: SearchFilterBarProps) {
-  const { catalog, locale, t } = usePlatform()
+  const { catalog, locale, t, settings } = usePlatform()
   const [showAdvanced, setShowAdvanced] = useState(!compact)
+  const visiblePropertyTypes = useMemo(
+    () => getVisiblePropertyTypes(catalog.propertyTypes, settings),
+    [catalog.propertyTypes, settings],
+  )
 
   const regions = useMemo(
     () => getLocationsByType(catalog.locations, 'region'),
@@ -250,7 +255,7 @@ export function SearchFilterBar({
             className="bg-transparent text-sm font-medium text-[#202923] outline-none"
           >
             <option value="">{t.search.allTypes}</option>
-            {catalog.propertyTypes.map((pt) => (
+            {visiblePropertyTypes.map((pt) => (
               <option key={pt.id} value={pt.code}>
                 {getLocalizedTaxonomyName(pt, 'property_types', locale)}
               </option>

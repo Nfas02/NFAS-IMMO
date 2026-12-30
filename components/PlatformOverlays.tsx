@@ -24,6 +24,7 @@ import {
   formatPricePerSqm,
   formatPropertyPrice,
 } from '@/lib/morocco'
+import { getResolvedMedia } from '@/lib/site-content'
 import type { Property } from '@/lib/types'
 import { usePlatform } from './PlatformProvider'
 
@@ -274,9 +275,16 @@ export function PlatformOverlays() {
                         className="relative size-22 rounded-lg overflow-hidden shrink-0 bg-[#ECE8DD]"
                       >
                         <Image
-                          src={item.images[0] || '/images/villa-benslimane.jpg'}
+                          src={
+                            item.images[0] ||
+                            getResolvedMedia(settings, 'default_property', locale, item.title).url
+                          }
                           alt={item.title}
                           fill
+                          unoptimized={!(
+                            item.images[0] ||
+                            getResolvedMedia(settings, 'default_property', locale, item.title).url
+                          ).startsWith('/')}
                           sizes="88px"
                           referrerPolicy="no-referrer"
                           className="object-cover"
@@ -451,10 +459,14 @@ export function PlatformOverlays() {
                                       <Image
                                         src={
                                           prop.images[0] ||
-                                          '/images/villa-benslimane.jpg'
+                                          getResolvedMedia(settings, 'default_property', locale, prop.title).url
                                         }
                                         alt={prop.title}
                                         fill
+                                        unoptimized={!(
+                                          prop.images[0] ||
+                                          getResolvedMedia(settings, 'default_property', locale, prop.title).url
+                                        ).startsWith('/')}
                                         sizes="220px"
                                         referrerPolicy="no-referrer"
                                         className="object-cover"

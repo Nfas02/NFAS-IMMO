@@ -17,6 +17,7 @@ import {
 } from '@/lib/i18n-content'
 import { localizePath } from '@/lib/i18n'
 import { formatPropertyPrice } from '@/lib/morocco'
+import { getResolvedMedia } from '@/lib/site-content'
 import type { Property } from '@/lib/types'
 import { usePlatform } from './PlatformProvider'
 
@@ -30,6 +31,7 @@ export function PropertyCard({ property, layout = 'grid' }: PropertyCardProps) {
     locale,
     t,
     catalog,
+    settings,
     favoriteIds,
     pendingFavoriteIds,
     compareIds,
@@ -40,7 +42,8 @@ export function PropertyCard({ property, layout = 'grid' }: PropertyCardProps) {
   const isFav = favoriteIds.includes(property.id)
   const isFavPending = pendingFavoriteIds.includes(property.id)
   const isCompared = compareIds.includes(property.id)
-  const imageSrc = property.images[0] || '/images/villa-benslimane.jpg'
+  const defaultMedia = getResolvedMedia(settings, 'default_property', locale, localized.title)
+  const imageSrc = property.images[0] || defaultMedia.url
   const txLabel = resolveTransactionBadgeLabel(
     property.transaction_type,
     property.transaction_type_code,
@@ -71,6 +74,7 @@ export function PropertyCard({ property, layout = 'grid' }: PropertyCardProps) {
             src={imageSrc}
             alt={localized.title}
             fill
+            unoptimized={!imageSrc.startsWith('/')}
             sizes={
               isList
                 ? '(max-width: 768px) 100vw, 320px'

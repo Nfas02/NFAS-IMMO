@@ -105,6 +105,7 @@ create table if not exists public.site_settings (
   hero_subtitle text not null default 'مواكبة عقارية موثوقة لاكتشاف الفلل، الشقق، والأراضي المختارة في بنسليمان والمناطق الساحلية.',
   seo_title text not null default 'NFAS IMMO | عقارات بنسليمان والمناطق المجاورة',
   seo_description text not null default 'منصة NFAS IMMO العقارية في المغرب: فلل، شقق، أراضٍ، واستشارات عقارية واضحة في بنسليمان، المنصورية، بوزنيقة، والدار البيضاء.',
+  translations jsonb not null default '{}'::jsonb check (jsonb_typeof(translations) = 'object'),
   updated_at timestamptz not null default now()
 );
 

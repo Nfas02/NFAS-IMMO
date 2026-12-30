@@ -347,6 +347,63 @@ export interface Inquiry {
   updated_at: string
 }
 
+export interface FooterPropertyLink {
+  id: string
+  label_ar: string
+  label_fr?: string
+  label_en?: string
+  type_code?: string
+  href?: string
+  is_active: boolean
+  sort_order: number
+}
+
+export interface SiteMediaAsset {
+  url: string
+  alt_ar?: string
+  alt_fr?: string
+  alt_en?: string
+  caption_ar?: string
+  caption_fr?: string
+  caption_en?: string
+}
+
+export interface SiteMediaConfig {
+  hero?: SiteMediaAsset
+  about?: SiteMediaAsset
+  default_property?: SiteMediaAsset
+}
+
+export interface SiteTextOverrides {
+  hero_regions_line?: string
+  hero_discover_cta?: string
+  hero_contact_cta?: string
+  featured_eyebrow?: string
+  featured_title?: string
+  featured_view_all?: string
+  about_eyebrow?: string
+  about_title?: string
+  about_body?: string
+  owner_eyebrow?: string
+  owner_title?: string
+  owner_subtitle?: string
+  contact_eyebrow?: string
+  contact_title?: string
+  contact_subtitle?: string
+  footer_description?: string
+  footer_property_heading?: string
+}
+
+export interface SiteConfig {
+  logo_url?: string
+  logo_alt?: string
+  media?: SiteMediaConfig
+  footer_property_links?: FooterPropertyLink[]
+  footer_links_customized?: boolean
+  visible_property_type_codes?: string[] | null
+  content?: Partial<Record<Locale, SiteTextOverrides>>
+}
+
 export interface SiteSettingsTranslationFields {
   agency_name?: string
   address?: string
@@ -358,7 +415,9 @@ export interface SiteSettingsTranslationFields {
 
 export type SiteSettingsTranslations = Partial<
   Record<'fr' | 'en', SiteSettingsTranslationFields>
->
+> & {
+  site_config?: SiteConfig
+}
 
 export interface SiteSettings {
   id: number

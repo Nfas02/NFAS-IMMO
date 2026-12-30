@@ -700,7 +700,7 @@ export function PlatformProvider({
 
   const refreshSettings = useCallback(async () => {
     try {
-      const res = await fetch('/api/settings')
+      const res = await fetch('/api/settings', { cache: 'no-store' })
       if (res.ok) {
         const data = (await res.json()) as { settings: SiteSettings }
         setSettings(data.settings)

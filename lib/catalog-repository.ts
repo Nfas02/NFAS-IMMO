@@ -9,6 +9,7 @@ import {
   buildDefaultCatalog,
   filterActiveCatalog,
 } from './catalog-defaults'
+import { atomicWriteJsonFile, isNotFoundError } from './local-store-io'
 import {
   assertPersistenceReady,
   createSupabaseAdminClient,
@@ -143,14 +144,17 @@ async function readStoreRaw(): Promise<RawLocalStore> {
   try {
     const raw = await fs.readFile(STORE_PATH, 'utf8')
     return JSON.parse(raw) as RawLocalStore
-  } catch {
-    return {}
+  } catch (err) {
+    if (isNotFoundError(err)) {
+      return {}
+    }
+    console.error('Failed to read local store raw in catalog-repository:', err)
+    throw err
   }
 }
 
 async function writeStoreRaw(store: RawLocalStore): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true })
-  await fs.writeFile(STORE_PATH, JSON.stringify(store, null, 2), 'utf8')
+  await atomicWriteJsonFile(STORE_PATH, store)
 }
 
 const CATALOG_ERR_TEXT = {
